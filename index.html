@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Form Coach</title>
+<style>
+:root{--pk:#ff2e88;--or:#ff8a1f;--yl:#ffe400;--ok:#9dff3b;--bad:#ff3d3d;--tx:#fff}
+*{box-sizing:border-box}
+html{background-color:#170b34;color:#fff}
+body{margin:0;padding:14px;color:#fff;font:16px/1.4 system-ui,-apple-system,sans-serif;min-height:100vh;
+background-color:#170b34;
+background-image:radial-gradient(circle at 0 0,#5b1bd1 0,transparent 45%),radial-gradient(circle at 100% 35%,#ff2e88aa 0,transparent 40%);
+background-repeat:no-repeat;background-size:100% 100%}
+#home,#work{display:block;max-width:560px;margin:0 auto;color:#fff}
+#err{background:#ff3d3d;color:#fff;padding:10px 12px;border-radius:10px;margin:0 auto 10px;max-width:560px;font-weight:700}
+h1{margin:2px 0 12px;font-size:34px;font-weight:900;font-style:italic;letter-spacing:-1px;
+background:linear-gradient(90deg,var(--yl),var(--or),var(--pk));-webkit-background-clip:text;background-clip:text;color:#ffe400}
+@supports((-webkit-background-clip:text) or (background-clip:text)){h1{color:transparent}}
+.pills{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:6px 0 10px}
+.pills button{text-align:left;scroll-snap-align:start;background:#ffffff14;color:#fff;border:2px solid #ffffff2e;border-radius:14px;padding:10px 12px}
+.pills button b{display:block;font-size:16px;font-weight:900}
+.pills button small{display:block;font-size:12px;opacity:.75;font-weight:600}
+.pills button.on{background:linear-gradient(135deg,var(--pk),var(--or));border-color:#fff;box-shadow:0 0 20px #ff2e88cc,inset 0 0 12px #ffffff40}
+.stage{background:#000;border-radius:16px;overflow:hidden;min-height:200px;display:flex;border:3px solid var(--pk);box-shadow:0 0 28px #ff2e8877}
+canvas{display:block;max-width:100%;margin:auto}
+video{display:none}
+.form{margin:12px 0;border-radius:16px;padding:12px 14px;background:#ffffff14;border:3px solid var(--yl);transition:background .2s,border-color .2s,box-shadow .2s}
+.form.ok{border-color:var(--ok);box-shadow:0 0 24px #9dff3b66;background:#9dff3b1f}
+.form.bad{border-color:var(--bad);box-shadow:0 0 24px #ff3d3d88;background:#ff3d3d26}
+.fh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.fh strong{font-size:19px;font-weight:900}.fh b{font-size:36px;font-weight:900;color:var(--yl)}
+.form.ok .fh b{color:var(--ok)}.form.bad .fh b{color:var(--bad)}
+.meter{height:16px;border-radius:99px;background:#ffffff26;overflow:hidden;margin:8px 0}
+.meter i{display:block;height:100%;width:0;background:var(--yl);border-radius:99px;transition:width .15s,background .2s}
+.form.ok .meter i{background:var(--ok)}.form.bad .meter i{background:var(--bad)}
+#tip{font-weight:700}
+.guide{background:#ffffff14;border:2px solid #ffffff2e;border-radius:14px;padding:10px 14px;margin:10px 0}
+.guide summary{font-weight:900;cursor:pointer}
+.guide h3{margin:10px 0 2px;font-size:14px;color:var(--yl)}.guide p{margin:0;font-size:15px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+button,.btn,input{font:inherit;border-radius:12px;border:0;padding:11px 16px}
+button,.btn{background:linear-gradient(90deg,var(--pk),var(--or));color:#fff;font-weight:900;cursor:pointer;display:inline-block;transition:transform .12s,filter .2s,box-shadow .2s}
+button:hover,.btn:hover{filter:brightness(1.15);box-shadow:0 0 16px #ff2e8888}
+button:active,.btn:active{transform:scale(.95)}
+button.alt,.btn.alt{background:#ffffff26}
+input[type=number]{background:#ffffff26;color:#fff;width:90px}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}
+.stats div{background:#ffffff1a;border-radius:14px;padding:8px 4px;text-align:center}
+.stats b{display:block;font-size:24px;font-weight:900;color:var(--yl)}.stats span{font-size:12px;opacity:.8}
+#reps.pop{animation:pop .35s}
+@keyframes pop{50%{transform:scale(1.5);color:var(--ok)}}
+@media(prefers-reduced-motion:reduce){#reps.pop{animation:none}*{transition:none!important}}
+ul{padding:0;margin:8px 0;list-style:none}
+li{background:#ffffff1a;border-radius:12px;padding:9px 12px;margin-bottom:6px;border-left:5px solid var(--yl)}
+p.hint{opacity:.75;font-size:14px}
+:focus-visible{outline:3px solid var(--yl);outline-offset:2px}
+[hidden]{display:none!important}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:8px 0}
+.ctl>*{min-height:46px;min-width:0;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:6px}.top h1{margin:0;font-size:28px}.top button{flex:none}
+.hero h1{font-size:44px;margin:6px 0}.hero p{margin:0 0 6px;opacity:.9;font-size:17px}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;padding:0;list-style:none;margin:12px 0}
+.how li{background:#ffffff14;border:2px solid #ffffff2e;border-radius:14px;padding:10px 12px;font-size:14px}
+.how b{display:block;color:var(--yl);font-size:16px;font-weight:900}
+.big{width:100%;font-size:20px;padding:16px;margin:8px 0 4px;box-shadow:0 0 28px #ff2e88aa}
+h2{font-size:18px;margin:18px 0 6px;color:var(--yl)}
+.clr{margin-bottom:12px}
+</style></head><body>
+<div id="err" role="alert" hidden></div>
+<noscript><p style="padding:12px">Form Coach needs JavaScript enabled.</p></noscript>
+<script>
+function showMsg(t,k){try{var e=document.getElementById('err');e.textContent=t;e.dataset.k=k||'';e.hidden=false}catch(_){}}
+function showErr(e){showMsg('Something went wrong: '+((e&&e.message)||e)+'. The app is still open; try reloading.','err')}
+window.addEventListener('error',function(ev){showErr(ev.message)});
+window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reason.name==='AbortError')return;showErr(ev.reason)});
+</script>
+<section id="home">
+ <div class="hero"><h1>Form Coach</h1><p>Point your phone at yourself for a live form coach. It tracks your joints, counts clean reps and shows right away when something is off.</p></div>
+ <ul class="how"><li><b>1. Pick</b>Choose an exercise below.</li><li><b>2. Film</b>Prop your phone so your whole body shows from the side.</li><li><b>3. Watch the bar</b>Green means good form, red tells you what to fix.</li></ul>
+ <button class="big" id="startw">Start workout</button>
+ <h2>Choose an exercise</h2>
+ <div class="pills" id="hgrid"><button><b>Deadlift</b><small>Hamstrings, glutes, back</small></button><button><b>Squat</b><small>Quads, glutes</small></button><button><b>Push-up</b><small>Chest, triceps, core</small></button><button><b>Bicep curl</b><small>Biceps</small></button><button><b>Shoulder press</b><small>Shoulders, triceps</small></button></div>
+ <h2>Saved sets</h2>
+ <ul id="hsets"></ul>
+ <button class="alt clr">Clear history</button>
+</section>
+<section id="work" hidden>
+<div class="top"><button class="alt" id="homeb">← Home</button><h1>Form Coach</h1></div>
+<div class="pills" id="pills"></div>
+<div class="stage"><canvas id="cv" width="360" height="480"></canvas></div>
+<video id="vid" playsinline muted></video>
+<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side.</div></div>
+<div class="ctl">
+ <button id="cam">Live camera</button>
+ <button class="alt" id="flip">Flip camera</button>
+ <label class="btn alt">Record video<input id="rec" type="file" accept="video/*" capture="environment" hidden></label>
+ <label class="btn alt">Open video<input id="file" type="file" accept="video/*" hidden></label>
+ <button class="alt" id="stop">Stop</button>
+</div>
+<details class="guide"><summary id="gt">How to do it</summary><div id="gb"></div></details>
+<div class="stats">
+ <div><b id="reps">0</b><span>Reps</span></div>
+ <div><b id="clean">0</b><span>Clean</span></div>
+ <div><b id="last">–</b><span>Last rep (s)</span></div>
+ <div><b id="clock">0:00</b><span>Time</span></div>
+ <div><b id="avg">–</b><span>Avg form</span></div>
+</div>
+<div class="ctl">
+ <label>Weight <input id="kg" type="number" min="0" step="0.5" value="10"> kg</label>
+ <button id="save">Save set</button>
+</div>
+<p class="hint">Live camera needs an https link. If it says unavailable, tap Record video: it opens your phone camera and analyzes the clip. The camera can't weigh the load, so enter it yourself.</p>
+<ul id="sets"></ul>
+<button class="alt clr">Clear history</button>
+</section>
+<script>
+function boot(){try{
+const $=id=>document.getElementById(id),cv=$('cv'),ctx=cv.getContext('2d'),vid=$('vid');
+const OK='#9dff3b',BAD='#ff3d3d';
+let poseP=null;
+function loadPose(){if(typeof Pose!=='undefined')return Promise.resolve();
+ return poseP||(poseP=new Promise((ok,no)=>{const sc=document.createElement('script'),fail=m=>{clearTimeout(t);poseP=null;no(new Error(m))};
+  sc.src='https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js';sc.crossOrigin='anonymous';
+  const t=setTimeout(()=>fail('timeout'),15000);
+  sc.onload=()=>{clearTimeout(t);const er=document.getElementById('err');if(er&&er.dataset.k==='pose')er.hidden=true;ok()};
+  sc.onerror=()=>fail('blocked');document.head.appendChild(sc)}))}
+const over=t=>v=>Math.max(0,v-t),under=t=>v=>Math.max(0,t-v);
+const EX={
+ deadlift:{n:'Deadlift',f:'Hamstrings, glutes, back',m:'hip',lo:60,go:150,bot:110,ret:160,lab:['head','torso','hip','knee','shin'],req:[0,1,4,5,6],
+  chk:[['head',over(20),'Keep head in line with your back'],['knee',under(130),'Hinge from the hips, knees too bent'],['shin',over(10),'Keep shins near vertical']],
+  i:['Feet hip-width, dumbbell in front of your shins, soft knees.','Push hips back with a flat back until the weight nears mid-shin, then drive hips forward to stand tall.','Phone at hip height, about 2 m away, filming your side.','Head in line with your back, shins near vertical, knees only slightly bent.']},
+ squat:{n:'Squat',f:'Quads, glutes',m:'knee',lo:60,go:150,bot:100,ret:165,lab:['head','torso','hip','knee'],req:[0,1,4,5,6],
+  chk:[['torso',over(60),'Chest up, leaning too far forward'],['head',over(25),'Keep your head neutral']],
+  i:['Feet shoulder-width, toes slightly out, weight at your chest or arms forward.','Sit hips down and back until thighs are about parallel, then push through your heels to stand.','Side view, camera at hip height, full body in frame.','Chest up, torso not collapsing forward, head neutral.']},
+ pushup:{n:'Push-up',f:'Chest, triceps, core',m:'elbow',lo:60,go:150,bot:100,ret:160,lab:['elbow','body','head'],req:[0,1,2,3,4,6],
+  chk:[['body',under(160),'Keep hips level, no sag or pike'],['head',over(30),'Keep your neck neutral']],
+  i:['Hands under shoulders, body in one straight line from head to heels.','Lower until elbows reach about 90°, then press up without letting your hips drop.','Side view, phone on the floor about 2 m away.','Hips level (no sag or pike), neck neutral.']},
+ curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,go:140,bot:60,ret:155,lab:['elbow','arm','torso'],req:[1,2,3,4],
+  chk:[['arm',over(20),'Pin your elbow to your side'],['torso',over(15),'No swinging, stand tall']],
+  i:['Stand tall, dumbbells at your sides, elbows tucked in.','Curl until your elbow bends past 60°, squeeze, then lower slowly.','Side view at chest height, working arm facing the lens.','Elbow pinned to your side, no swinging with your back.']},
+ press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,go:60,bot:25,ret:70,lab:['elbow','torso'],req:[1,2,3,4],
+  chk:[['back',over(12),'Ribs down, do not lean back']],
+  i:['Stand tall, dumbbells at shoulder height, core tight.','Press overhead until your arms are straight, then lower back to your shoulders.','Side view at chest height, full body in frame.','Ribs down, no leaning back, elbows stacked under the weights.']}
+};
+const TXT={head:'Head {}° vs back',torso:'Torso {}° from vertical',hip:'Hip {}°',knee:'Knee {}°',shin:'Shin {}° from vertical',elbow:'Elbow {}°',body:'Body line {}°',arm:'Arm {}° from side'};
+let ex='deadlift',pose,running=false,busy=false,stream=null,sm=null,sets=[],ac=null;
+let wl=null,mirror=false,cd=0,cdN=0,camTok=0,facing=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)?'environment':'user',form=100,sa={},lastT=-1,lostAt=0,fdir=1,objUrl=null,shown={k:''},want={k:'',at:0},st;try{sets=JSON.parse(localStorage.getItem('fc-sets')||'[]')}catch(e){}
+if(!Array.isArray(sets))sets=[];
+
+const wrap=d=>{while(d>180)d-=360;while(d<-180)d+=360;return d};
+const ang=(a,b,c)=>{const d=Math.atan2((a.x-b.x)*(c.y-b.y)-(a.y-b.y)*(c.x-b.x),(a.x-b.x)*(c.x-b.x)+(a.y-b.y)*(c.y-b.y));return Math.abs(d*180/Math.PI)};
+const vert=(a,b)=>Math.atan2(b.x-a.x,-(b.y-a.y))*180/Math.PI;
+function line(a,b,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+function dot(p,r){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill()}
+function tag(t,p,c,fs){ctx.font='700 '+fs+'px system-ui';const w=ctx.measureText(t).width+10;ctx.fillStyle='rgba(23,11,52,.85)';ctx.fillRect(p.x,p.y-fs,w,fs+8);ctx.fillStyle=c;ctx.fillText(t,p.x+5,p.y)}
+
+function onResults(r){
+ if(!running)return;
+ const vw=vid.videoWidth,vh=vid.videoHeight;if(!vw||!vh)return;
+ // Fit the canvas box to the video's own aspect ratio (portrait or landscape) so landmarks, which are 0..1 of the frame, sit exactly on the picture
+ const box=(cv.parentElement&&cv.parentElement.clientWidth)||360,maxH=Math.round((window.innerHeight||800)*.64),
+  cssW=Math.min(box,Math.round(maxH*vw/vh)),cssH=Math.round(cssW*vh/vw);
+ if(cv.style.width!==cssW+'px')cv.style.width=cssW+'px';
+ if(cv.style.height!==cssH+'px')cv.style.height=cssH+'px';
+ const q=Math.min(window.devicePixelRatio||1,2),W=Math.min(1920,Math.round(cssW*q)),H=Math.round(W*vh/vw),C=EX[ex];
+ if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+ ctx.imageSmoothingQuality='high';
+ if(mirror){ctx.save();ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(vid,0,0,W,H);ctx.restore()}else ctx.drawImage(vid,0,0,W,H);
+ if(!r.poseLandmarks){drawOv(W,H);return lost()}
+ const L=r.poseLandmarks,S={l:[7,11,13,15,23,25,27],r:[8,12,14,16,24,26,28]};
+ const vis=k=>S[k].reduce((s,i)=>s+(L[i].visibility||0),0),k=vis('l')>=vis('r')?'l':'r';
+ if(vis(k)/7<.4){drawOv(W,H);return lost()}
+ lostAt=0;
+ // pause rep counting if any joint this exercise needs is hidden or low-confidence
+ const NM=['head','shoulder','elbow','wrist','hip','knee','ankle'],miss=C.req.filter(i=>(L[S[k][i]].visibility||0)<.5);
+ if(miss.length){st.phase='up';st.min=180;drawOv(W,H,['Step back so your full body is visible',"Can't see: "+miss.map(i=>NM[i]).join(', ')]);
+  shown={k:'vis'};say('Step back so your full body is visible. Rep counting is paused.','bad');$('fl').textContent='Step back';$('fp').textContent='--';$('fm').style.width='0';return}
+ const P=S[k].map(i=>({x:(mirror?1-L[i].x:L[i].x)*W,y:L[i].y*H}));
+ if(!sm||sm.k!==k)sm={k,p:P};
+ sm.p=sm.p.map((q,i)=>({x:q.x+.5*(P[i].x-q.x),y:q.y+.5*(P[i].y-q.y)}));
+ const [e,s,el,wr,h,kn,an]=sm.p;
+ fdir+=.1*((Math.sign((mirror?1-L[0].x:L[0].x)*W-e.x)||1)-fdir);const dir=fdir>=0?1:-1,lean=Math.atan2((s.x-h.x)*dir,h.y-s.y)*180/Math.PI;
+ const M0={hip:ang(s,h,kn),knee:ang(h,kn,an),elbow:ang(s,el,wr),torso:Math.abs(vert(h,s)),shin:Math.abs(vert(an,kn)),
+  head:Math.abs(wrap(vert(s,e)-vert(h,s))),body:ang(s,h,an),arm:180-Math.abs(vert(s,el)),back:-lean};
+ const M={};for(const n in M0)M[n]=sa[n]=sa[n]==null?M0[n]:sa[n]+.45*(M0[n]-sa[n]);
+ const bad=new Set(),tips=[];let sc=0;
+ C.chk.forEach(([key,f,t])=>{const g=f(M[key]);sc+=Math.max(0,1-g/30);if(g>0){bad.add(key);tips.push(t)}});
+ form+=.15*(100*sc/C.chk.length-form);
+ if(bad.has('body')){bad.add('torso');bad.add('knee')}if(bad.has('back'))bad.add('torso');
+ const checked=new Set(C.chk.map(c=>c[0])),fs=Math.max(12,W*.034),lw=Math.max(3,W*.009);
+ const col=key=>bad.has(key)?BAD:checked.has(key)?OK:'#fff';
+ [[e,s,'head'],[s,h,'torso'],[h,kn,'knee'],[kn,an,'shin'],[s,el,'arm'],[el,wr,'elbow']].forEach(([a,b,key])=>line(a,b,col(key),lw));
+ [e,s,el,wr,h,kn,an].forEach(p=>dot(p,lw*1.2));
+ const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s};
+ C.lab.forEach((key,i)=>{const p=at[key];tag(TXT[key].replace('{}',Math.round(M[key])),{x:Math.max(4,Math.min(W*.45,p.x-W*.25)),y:p.y+(i%2?fs:-fs*.4)},col(key),fs)});
+ // range bar
+ const mv=C.inv?180-M[C.m]:M[C.m],bx=W-W*.07,by=H*.2,bh=H*.45,f=Math.min(1,Math.max(0,(M[C.m]-C.lo)/(180-C.lo)));
+ ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
+ ctx.fillStyle=bad.size?BAD:OK;ctx.fillRect(bx,by+bh*(1-f),W*.035,bh*f);
+ ctx.fillStyle='#fff';ctx.font=(fs*.8)+'px system-ui';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
+ // big rep counter
+ ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('bad')===0?BAD:OK;ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215);
+ drawOv(W,H);
+ // reps (held until the 5-second prep countdown has finished)
+ const now=performance.now();if(cd&&now>=cd){cd=0;st.start=0;st.phase='up';beep(1320)}
+ const on=!cd;
+ if(on&&st.phase==='up'&&mv<C.go){st.phase='down';st.t0=now;st.min=mv;st.bad=false;st.fs=0;st.fn=0}
+ if(on&&st.phase==='down'){st.min=Math.min(st.min,mv);if(tips.length)st.bad=true;
+  if(mv>C.ret){st.phase='up';if(st.min<C.bot){st.reps++;if(!st.bad)st.clean++;st.times.push((now-st.t0)/1000);st.forms.push(st.fn?st.fs/st.fn:form);ui(true)}}}
+ if(on&&!st.start)st.start=now;
+ const pct=Math.round(form);$('fp').textContent=pct+'%';$('fm').style.width=pct+'%';
+ hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'bad':'ok',tips.length?'Fix your form':'Form on point');
+ if(on&&st.phase==='down'){st.fs+=form;st.fn++}
+ if(st.start)$('clock').textContent=fmt((now-st.start)/1000);
+}
+const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function say(t,c){$('tip').textContent=t;$('form').className='form '+c}
+function hold(t,c,l){const now=performance.now(),k=c+'|'+t; // a new message must persist ~1.2s before it replaces the shown one
+ if(k!==want.k)want={k,at:now};
+ if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);$('fl').textContent=l}}
+function lost(){const now=performance.now();lostAt=lostAt||now;
+ if(now-lostAt<800)return; // ignore brief detection drops
+ if(st.reps||st.start)reset();
+ shown={k:'lost'};say('Out of frame — step back in to start counting reps. Rep counter reset to 0.','');
+ $('fl').textContent='Out of frame';$('fp').textContent='--';$('fm').style.width='0'}
+function armCd(){cd=performance.now()+5000;cdN=0}
+function drawOv(W,H,lines){const now=performance.now();
+ if(cd&&now<cd){const n=Math.ceil((cd-now)/1000),sh=(t,x,y)=>{ctx.strokeText(t,x,y);ctx.fillText(t,x,y)};
+  ctx.save();ctx.textAlign='center';ctx.strokeStyle='#170b34';ctx.fillStyle='#ffe400';
+  ctx.font='900 '+(W*.45)+'px system-ui';ctx.lineWidth=W*.02;sh(n,W/2,H*.52);
+  ctx.font='800 '+(W*.055)+'px system-ui';ctx.lineWidth=W*.01;sh('Get in position',W/2,H*.62);ctx.restore();
+  if(n!==cdN){cdN=n;beep(660)}}
+ if(lines){const fs=W*.04;ctx.save();ctx.textAlign='center';ctx.font='800 '+fs+'px system-ui';
+  ctx.fillStyle='rgba(255,61,61,.92)';ctx.fillRect(0,H*.04,W,fs*(lines.length*1.4+.8));
+  ctx.fillStyle='#fff';lines.forEach((t,i)=>ctx.fillText(t,W/2,H*.04+fs*(1.2+i*1.4)));ctx.restore()}}
+function beep(f){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f||880;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.12);navigator.vibrate&&navigator.vibrate(60)}catch(e){}}
+const avgForm=()=>st.forms.length?Math.round(st.forms.reduce((a,b)=>a+b,0)/st.forms.length):0;
+function ui(rep){$('avg').textContent=avgForm()?avgForm()+'%':'–';$('reps').textContent=st.reps;$('clean').textContent=st.clean;$('last').textContent=st.times.length?st.times[st.times.length-1].toFixed(1):'–';
+ if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop')}}
+function reset(){st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;shown={k:''};ui();$('clock').textContent='0:00'}
+function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
+ $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
+$('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
+ const avg=(st.times.reduce((a,b)=>a+b,0)/st.times.length).toFixed(1);
+ sets.push({ex:EX[ex].n,reps:st.reps,clean:st.clean,kg:Math.max(0,+$('kg').value||0),avg,fm:avgForm()});
+ try{localStorage.setItem('fc-sets',JSON.stringify(sets))}catch(e){}
+ renderSets();reset();say('Set saved. Nice work!','ok');if(running)armCd()};
+function cardGrid(el,cur,pick){el.innerHTML='';Object.keys(EX).forEach(k=>{const b=document.createElement('button');
+ b.innerHTML='<b>'+EX[k].n+'</b><small>'+EX[k].f+'</small>';b.className=k===cur?'on':'';if(cur)b.setAttribute('aria-pressed',k===cur);
+ b.onclick=()=>pick(k);el.appendChild(b)})}
+function pills(){cardGrid($('pills'),ex,k=>{ex=k;reset();pills();guide();say(EX[k].n+' selected. Film from the side.','');if(running)armCd()})}
+function show(v){$('home').hidden=v!=='home';$('work').hidden=v!=='work';window.scrollTo(0,0)}
+function go(k){if(k)ex=k;halt();reset();pills();guide();say(EX[ex].n+' selected. Film from the side.','');show('work')}
+function guide(){const C=EX[ex];$('gt').textContent=C.n+': how to do it';
+ $('gb').innerHTML=['Setup','The rep','Camera','Watch for'].map((h,n)=>'<h3>'+h+'</h3><p>'+C.i[n]+'</p>').join('')}
+
+async function start(){
+ try{await loadPose()}catch(e){halt();say('Could not load the pose model (offline or blocked). Tracking needs internet; check your connection and try again.','bad');return}
+ if(!vid.srcObject&&!vid.getAttribute('src'))return;
+ if(!pose){pose=new Pose({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/'+f});
+  pose.setOptions({modelComplexity:1,smoothLandmarks:true,minDetectionConfidence:.5,minTrackingConfidence:.5});pose.onResults(onResults)}
+ reset();lastT=-1;armCd();
+ if(!running){running=true;const tick=async()=>{if(!running)return;
+  if(vid.readyState>=2&&!busy&&vid.currentTime!==lastT){busy=true;lastT=vid.currentTime;try{await pose.send({image:vid})}catch(e){}busy=false}
+  requestAnimationFrame(tick)};tick()}}
+function halt(){running=false;camTok++;cd=0;unlockScreen();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const getStream=async()=>{const base={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}};let err;
+ for(const fm of [{exact:facing},{ideal:facing},null]){
+  try{return await navigator.mediaDevices.getUserMedia({video:fm?Object.assign({facingMode:fm},base):true,audio:false})}
+  catch(e){err=e;if(e.name==='NotAllowedError')throw e;if(e.name==='NotReadableError')await sleep(400)}}
+ throw err};
+async function lockScreen(){try{if(navigator.wakeLock&&!wl&&stream){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){wl=null}}
+function unlockScreen(){try{if(wl){const w=wl;wl=null;Promise.resolve(w.release()).catch(()=>{})}}catch(e){wl=null}}
+async function startCam(){
+ halt(); // halt() stops every track of the old stream first, so mobile browsers don't report the camera as busy
+ const tok=camTok;
+ if(!window.isSecureContext||!navigator.mediaDevices){say('Live camera needs a secure https link. Tap Record video instead, or host this file on Netlify Drop.','bad');return}
+ try{await sleep(200);const s2=await getStream();
+  if(tok!==camTok){s2.getTracks().forEach(t=>t.stop());return}
+  stream=s2;const tr=stream.getVideoTracks()[0],fm=tr&&tr.getSettings&&tr.getSettings().facingMode;
+  mirror=fm?fm==='user':facing==='user'; // mirror the selfie (front) view only
+  vid.srcObject=stream;await vid.play();lockScreen();say('Loading pose model…','');start()}
+ catch(e){say(e.name==='NotAllowedError'?'Camera is blocked. Tap the lock icon in Chrome, allow Camera, then reload.':e.name==='NotReadableError'?'Camera is busy. Close other apps that use it, then try again.':'Camera error: '+e.name+'. Try Record video instead.','bad')}}
+function flipLabel(){$('flip').textContent='Flip camera ('+(facing==='user'?'front':'rear')+')'}
+$('cam').onclick=startCam;
+$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';flipLabel();if(stream)startCam();else say((facing==='user'?'Front':'Rear')+' camera selected. Tap Live camera to start.','')};
+async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;halt();
+ mirror=false;objUrl=URL.createObjectURL(f);vid.src=objUrl;vid.loop=true;vid.muted=true;
+ try{await vid.play();say('Loading pose model…','');start()}catch(e){say('Could not play that video.','bad')}}
+$('file').onchange=fromFile;$('rec').onchange=fromFile;
+$('stop').onclick=()=>{halt();say('Stopped.','')};
+const safe=f=>{try{f()}catch(e){showErr(e)}};
+safe(()=>{$('kg').oninput=()=>{if(+$('kg').value<0)$('kg').value=0}});
+safe(()=>document.querySelectorAll('.clr').forEach(b=>b.onclick=()=>{if(sets.length&&confirm('Clear all saved sets?')){sets=[];try{localStorage.removeItem('fc-sets')}catch(e){}renderSets()}}));
+safe(()=>{$('homeb').onclick=()=>{halt();reset();say('Pick an exercise and film yourself from the side.','');show('home')};$('startw').onclick=()=>go()});
+safe(()=>cardGrid($('hgrid'),null,go));
+safe(()=>{flipLabel();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&running)lockScreen()})});
+safe(()=>{reset();pills();guide();renderSets()});
+loadPose().catch(()=>showMsg('The pose-tracking library could not load (offline or blocked). The app still works, but camera tracking needs an internet connection.','pose'));
+}catch(e){showErr(e)}}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+</script></body></html>
