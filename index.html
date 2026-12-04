@@ -33,6 +33,7 @@ video{display:none}
 .meter i{display:block;height:100%;width:0;background:var(--yl);border-radius:99px;transition:width .15s,background .2s}
 .form.ok .meter i{background:var(--ok)}.form.bad .meter i{background:var(--bad)}
 #tip{font-weight:700}
+#vhint{font-size:13px;font-weight:600;color:var(--yl);opacity:.9;margin-top:4px}
 .guide{background:#ffffff14;border:2px solid #ffffff2e;border-radius:14px;padding:10px 14px;margin:10px 0}
 .guide summary{font-weight:900;cursor:pointer}
 .guide h3{margin:10px 0 2px;font-size:14px;color:var(--yl)}.guide p{margin:0;font-size:15px}
@@ -88,7 +89,7 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 <div class="pills" id="pills"></div>
 <div class="stage"><canvas id="cv" width="360" height="480"></canvas></div>
 <video id="vid" playsinline muted></video>
-<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side.</div></div>
+<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side.</div><div id="vhint" hidden></div></div>
 <div class="ctl">
  <button id="cam">Live camera</button>
  <button class="alt" id="flip">Flip camera</button>
@@ -124,26 +125,27 @@ function loadPose(){if(typeof Pose!=='undefined')return Promise.resolve();
   sc.onload=()=>{clearTimeout(t);const er=document.getElementById('err');if(er&&er.dataset.k==='pose')er.hidden=true;ok()};
   sc.onerror=()=>fail('blocked');document.head.appendChild(sc)}))}
 const over=t=>v=>Math.max(0,v-t),under=t=>v=>Math.max(0,t-v);
+const VIS=.25,GRACE=1000;
 const EX={
- deadlift:{n:'Deadlift',f:'Hamstrings, glutes, back',m:'hip',lo:60,go:150,bot:110,ret:160,lab:['head','torso','hip','knee','shin'],req:[0,1,4,5,6],
-  chk:[['head',over(20),'Keep head in line with your back'],['knee',under(130),'Hinge from the hips, knees too bent'],['shin',over(10),'Keep shins near vertical']],
+ deadlift:{n:'Deadlift',f:'Hamstrings, glutes, back',m:'hip',lo:60,go:150,bot:110,ret:160,lab:['head','torso','hip','knee','shin'],req:[1,4,5,6],opt:[0],
+  chk:[['head',over(20),'Keep head in line with your back',[0,1,4]],['knee',under(130),'Hinge from the hips, knees too bent',[4,5,6]],['shin',over(10),'Keep shins near vertical',[5,6]]],
   i:['Feet hip-width, dumbbell in front of your shins, soft knees.','Push hips back with a flat back until the weight nears mid-shin, then drive hips forward to stand tall.','Phone at hip height, about 2 m away, filming your side.','Head in line with your back, shins near vertical, knees only slightly bent.']},
- squat:{n:'Squat',f:'Quads, glutes',m:'knee',lo:60,go:150,bot:100,ret:165,lab:['head','torso','hip','knee'],req:[0,1,4,5,6],
-  chk:[['torso',over(60),'Chest up, leaning too far forward'],['head',over(25),'Keep your head neutral']],
+ squat:{n:'Squat',f:'Quads, glutes',m:'knee',lo:60,go:150,bot:100,ret:165,lab:['head','torso','hip','knee'],req:[4,5,6],opt:[0,1],
+  chk:[['torso',over(60),'Chest up, leaning too far forward',[1,4]],['head',over(25),'Keep your head neutral',[0,1,4]]],
   i:['Feet shoulder-width, toes slightly out, weight at your chest or arms forward.','Sit hips down and back until thighs are about parallel, then push through your heels to stand.','Side view, camera at hip height, full body in frame.','Chest up, torso not collapsing forward, head neutral.']},
- pushup:{n:'Push-up',f:'Chest, triceps, core',m:'elbow',lo:60,go:150,bot:100,ret:160,lab:['elbow','body','head'],req:[0,1,2,3,4,6],
-  chk:[['body',under(160),'Keep hips level, no sag or pike'],['head',over(30),'Keep your neck neutral']],
+ pushup:{n:'Push-up',f:'Chest, triceps, core',m:'elbow',lo:60,go:150,bot:100,ret:160,lab:['elbow','body','head'],req:[1,2,3],opt:[0,4,6],
+  chk:[['body',under(160),'Keep hips level, no sag or pike',[1,4,6]],['head',over(30),'Keep your neck neutral',[0,1,4]]],
   i:['Hands under shoulders, body in one straight line from head to heels.','Lower until elbows reach about 90°, then press up without letting your hips drop.','Side view, phone on the floor about 2 m away.','Hips level (no sag or pike), neck neutral.']},
- curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,go:140,bot:60,ret:155,lab:['elbow','arm','torso'],req:[1,2,3,4],
-  chk:[['arm',over(20),'Pin your elbow to your side'],['torso',over(15),'No swinging, stand tall']],
+ curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,go:140,bot:60,ret:155,lab:['elbow','arm','torso'],req:[1,2,3],opt:[4],
+  chk:[['arm',over(20),'Pin your elbow to your side',[1,2]],['torso',over(15),'No swinging, stand tall',[1,4]]],
   i:['Stand tall, dumbbells at your sides, elbows tucked in.','Curl until your elbow bends past 60°, squeeze, then lower slowly.','Side view at chest height, working arm facing the lens.','Elbow pinned to your side, no swinging with your back.']},
- press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,go:60,bot:25,ret:70,lab:['elbow','torso'],req:[1,2,3,4],
-  chk:[['back',over(12),'Ribs down, do not lean back']],
+ press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,go:60,bot:25,ret:70,lab:['elbow','torso'],req:[1,2,3],opt:[4],
+  chk:[['back',over(12),'Ribs down, do not lean back',[1,4]]],
   i:['Stand tall, dumbbells at shoulder height, core tight.','Press overhead until your arms are straight, then lower back to your shoulders.','Side view at chest height, full body in frame.','Ribs down, no leaning back, elbows stacked under the weights.']}
 };
 const TXT={head:'Head {}° vs back',torso:'Torso {}° from vertical',hip:'Hip {}°',knee:'Knee {}°',shin:'Shin {}° from vertical',elbow:'Elbow {}°',body:'Body line {}°',arm:'Arm {}° from side'};
 let ex='deadlift',pose,running=false,busy=false,stream=null,sm=null,sets=[],ac=null;
-let wl=null,mirror=false,cd=0,cdN=0,camTok=0,facing=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)?'environment':'user',form=100,sa={},lastT=-1,lostAt=0,fdir=1,objUrl=null,shown={k:''},want={k:'',at:0},st;try{sets=JSON.parse(localStorage.getItem('fc-sets')||'[]')}catch(e){}
+let wl=null,mirror=false,cd=0,cdN=0,camTok=0,facing=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)?'environment':'user',form=100,sa={},lastT=-1,lostAt=0,missAt=0,fdir=1,objUrl=null,shown={k:''},want={k:'',at:0},st;try{sets=JSON.parse(localStorage.getItem('fc-sets')||'[]')}catch(e){}
 if(!Array.isArray(sets))sets=[];
 
 const wrap=d=>{while(d>180)d-=360;while(d<-180)d+=360;return d};
@@ -152,6 +154,15 @@ const vert=(a,b)=>Math.atan2(b.x-a.x,-(b.y-a.y))*180/Math.PI;
 function line(a,b,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
 function dot(p,r){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill()}
 function tag(t,p,c,fs){ctx.font='700 '+fs+'px system-ui';const w=ctx.measureText(t).width+10;ctx.fillStyle='rgba(23,11,52,.85)';ctx.fillRect(p.x,p.y-fs,w,fs+8);ctx.fillStyle=c;ctx.fillText(t,p.x+5,p.y)}
+function hint(t){const el=$('vhint');if(!el)return;if(t){el.textContent=t;el.hidden=false}else{el.textContent='';el.hidden=true}}
+function drawSkeleton(W,H,C,okJ,bad,checked){if(!sm)return;
+ const lw=Math.max(3,W*.009),col=key=>bad.has(key)?BAD:checked.has(key)?OK:'#fff',
+  segs=[[0,1,'head'],[1,4,'torso'],[4,5,'knee'],[5,6,'shin'],[1,2,'arm'],[2,3,'elbow']],
+  visJ=i=>okJ(i)||C.req.includes(i);
+ segs.forEach(([ia,ib,key])=>{if(visJ(ia)&&visJ(ib)){ctx.save();if(!okJ(ia)||!okJ(ib))ctx.globalAlpha=.45;line(sm.p[ia],sm.p[ib],col(key),lw);ctx.restore()}});
+ sm.p.forEach((p,i)=>{if(visJ(i)){ctx.save();if(!okJ(i))ctx.globalAlpha=.45;dot(p,lw*1.2);ctx.restore()}})}
+function drawRepHud(W){ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);
+ ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('bad')===0?BAD:OK;ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215)}
 
 function onResults(r){
  if(!running)return;
@@ -167,41 +178,63 @@ function onResults(r){
  if(mirror){ctx.save();ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(vid,0,0,W,H);ctx.restore()}else ctx.drawImage(vid,0,0,W,H);
  if(!r.poseLandmarks){drawOv(W,H);return lost()}
  const L=r.poseLandmarks,S={l:[7,11,13,15,23,25,27],r:[8,12,14,16,24,26,28]};
- const vis=k=>S[k].reduce((s,i)=>s+(L[i].visibility||0),0),k=vis('l')>=vis('r')?'l':'r';
- if(vis(k)/7<.4){drawOv(W,H);return lost()}
+ const lv=p=>p&&(p.visibility!=null?p.visibility:0);
+ const vis=k=>C.req.reduce((s,i)=>s+lv(L[S[k][i]]),0),allVis=k=>S[k].reduce((s,i)=>s+lv(L[i]),0);
+ const k=vis('l')>vis('r')?'l':vis('r')>vis('l')?'r':allVis('l')>=allVis('r')?'l':'r';
+ const NM=['head','shoulder','elbow','wrist','hip','knee','ankle'],
+  okJ=i=>lv(L[S[k][i]])>=VIS,
+  miss=C.req.filter(i=>!okJ(i)),
+  optMiss=(C.opt||[]).filter(i=>!okJ(i));
+ if(miss.length===C.req.length&&allVis(k)/7<VIS){drawOv(W,H);return lost()}
  lostAt=0;
- // pause rep counting if any joint this exercise needs is hidden or low-confidence
- const NM=['head','shoulder','elbow','wrist','hip','knee','ankle'],miss=C.req.filter(i=>(L[S[k][i]].visibility||0)<.5);
- if(miss.length){st.phase='up';st.min=180;drawOv(W,H,['Step back so your full body is visible',"Can't see: "+miss.map(i=>NM[i]).join(', ')]);
-  shown={k:'vis'};say('Step back so your full body is visible. Rep counting is paused.','bad');$('fl').textContent='Step back';$('fp').textContent='--';$('fm').style.width='0';return}
- const P=S[k].map(i=>({x:(mirror?1-L[i].x:L[i].x)*W,y:L[i].y*H}));
- if(!sm||sm.k!==k)sm={k,p:P};
- sm.p=sm.p.map((q,i)=>({x:q.x+.5*(P[i].x-q.x),y:q.y+.5*(P[i].y-q.y)}));
+ const P=S[k].map((li,i)=>({x:(mirror?1-L[li].x:L[li].x)*W,y:L[li].y*H,v:okJ(i)}));
+ if(!sm||sm.k!==k)sm={k,p:P.map(q=>({x:q.x,y:q.y}))};
+ sm.p=sm.p.map((q,i)=>P[i].v?{x:q.x+.5*(P[i].x-q.x),y:q.y+.5*(P[i].y-q.y)}:q);
+ const now=performance.now();
+ if(miss.length){
+  missAt=missAt||now;
+  if(now-missAt>=GRACE){
+   st.phase='up';st.min=180;
+   drawSkeleton(W,H,C,okJ,new Set(),new Set());
+   drawRepHud(W);
+   drawOv(W,H,['Adjust camera to keep '+miss.map(i=>NM[i]).join(', ')+' in view']);
+   hint('Tracking paused — low visibility on: '+miss.map(i=>NM[i]).join(', '));
+   shown={k:'vis'};say('Tracking paused — adjust angle so '+miss.map(i=>NM[i]).join(', ')+' stay in view.','');
+   $('fl').textContent='Tracking paused';$('fp').textContent='--';$('fm').style.width='0';return
+  }
+  hint('Brief dip on '+miss.map(i=>NM[i]).join(', ')+' — keeping set active…')
+ }else{
+  missAt=0;
+  hint(optMiss.length?'Tip: keep '+optMiss.map(i=>NM[i]).join(', ')+' in view for extra form checks.':'')
+ }
  const [e,s,el,wr,h,kn,an]=sm.p;
- fdir+=.1*((Math.sign((mirror?1-L[0].x:L[0].x)*W-e.x)||1)-fdir);const dir=fdir>=0?1:-1,lean=Math.atan2((s.x-h.x)*dir,h.y-s.y)*180/Math.PI;
+ const noseV=lv(L[0])>=VIS,fdirX=okJ(0)?sm.p[0].x:(sm.p[1].x+sm.p[4].x)/2;
+ if(noseV)fdir+=.1*((Math.sign((mirror?1-L[0].x:L[0].x)*W-fdirX)||1)-fdir);
+ const dir=fdir>=0?1:-1,lean=Math.atan2((s.x-h.x)*dir,h.y-s.y)*180/Math.PI;
  const M0={hip:ang(s,h,kn),knee:ang(h,kn,an),elbow:ang(s,el,wr),torso:Math.abs(vert(h,s)),shin:Math.abs(vert(an,kn)),
   head:Math.abs(wrap(vert(s,e)-vert(h,s))),body:ang(s,h,an),arm:180-Math.abs(vert(s,el)),back:-lean};
  const M={};for(const n in M0)M[n]=sa[n]=sa[n]==null?M0[n]:sa[n]+.45*(M0[n]-sa[n]);
- const bad=new Set(),tips=[];let sc=0;
- C.chk.forEach(([key,f,t])=>{const g=f(M[key]);sc+=Math.max(0,1-g/30);if(g>0){bad.add(key);tips.push(t)}});
- form+=.15*(100*sc/C.chk.length-form);
+ const bad=new Set(),tips=[];let sc=0,chkN=0;
+ C.chk.forEach(([key,f,t,jts])=>{if(jts&&!jts.every(okJ))return;chkN++;const g=f(M[key]);sc+=Math.max(0,1-g/30);if(g>0){bad.add(key);tips.push(t)}});
+ if(chkN)form+=.15*(100*sc/chkN-form);
  if(bad.has('body')){bad.add('torso');bad.add('knee')}if(bad.has('back'))bad.add('torso');
- const checked=new Set(C.chk.map(c=>c[0])),fs=Math.max(12,W*.034),lw=Math.max(3,W*.009);
+ const checked=new Set(C.chk.filter(c=>!c[3]||c[3].every(okJ)).map(c=>c[0])),fs=Math.max(12,W*.034);
  const col=key=>bad.has(key)?BAD:checked.has(key)?OK:'#fff';
- [[e,s,'head'],[s,h,'torso'],[h,kn,'knee'],[kn,an,'shin'],[s,el,'arm'],[el,wr,'elbow']].forEach(([a,b,key])=>line(a,b,col(key),lw));
- [e,s,el,wr,h,kn,an].forEach(p=>dot(p,lw*1.2));
- const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s};
- C.lab.forEach((key,i)=>{const p=at[key];tag(TXT[key].replace('{}',Math.round(M[key])),{x:Math.max(4,Math.min(W*.45,p.x-W*.25)),y:p.y+(i%2?fs:-fs*.4)},col(key),fs)});
+ drawSkeleton(W,H,C,okJ,bad,checked);
+ const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s},
+  labJ={head:[0,1,4],torso:[1,4],hip:[1,4,5],knee:[4,5,6],shin:[5,6],elbow:[1,2,3],body:[1,4,6],arm:[1,2]},
+  visJ=i=>okJ(i)||C.req.includes(i);
+ C.lab.forEach((key,i)=>{if(labJ[key]&&!labJ[key].every(visJ))return;const p=at[key];tag(TXT[key].replace('{}',Math.round(M[key])),{x:Math.max(4,Math.min(W*.45,p.x-W*.25)),y:p.y+(i%2?fs:-fs*.4)},col(key),fs)});
  // range bar
  const mv=C.inv?180-M[C.m]:M[C.m],bx=W-W*.07,by=H*.2,bh=H*.45,f=Math.min(1,Math.max(0,(M[C.m]-C.lo)/(180-C.lo)));
  ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
  ctx.fillStyle=bad.size?BAD:OK;ctx.fillRect(bx,by+bh*(1-f),W*.035,bh*f);
  ctx.fillStyle='#fff';ctx.font=(fs*.8)+'px system-ui';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
  // big rep counter
- ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('bad')===0?BAD:OK;ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215);
+ drawRepHud(W);
  drawOv(W,H);
  // reps (held until the 5-second prep countdown has finished)
- const now=performance.now();if(cd&&now>=cd){cd=0;st.start=0;st.phase='up';beep(1320)}
+ if(cd&&now>=cd){cd=0;st.start=0;st.phase='up';beep(1320)}
  const on=!cd;
  if(on&&st.phase==='up'&&mv<C.go){st.phase='down';st.t0=now;st.min=mv;st.bad=false;st.fs=0;st.fn=0}
  if(on&&st.phase==='down'){st.min=Math.min(st.min,mv);if(tips.length)st.bad=true;
@@ -218,9 +251,9 @@ function hold(t,c,l){const now=performance.now(),k=c+'|'+t; // a new message mus
  if(k!==want.k)want={k,at:now};
  if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);$('fl').textContent=l}}
 function lost(){const now=performance.now();lostAt=lostAt||now;
- if(now-lostAt<800)return; // ignore brief detection drops
+ if(now-lostAt<GRACE){hint('Adjusting tracking — stay in frame…');return} // 1000ms grace window before entering lost-tracking state
  if(st.reps||st.start)reset();
- shown={k:'lost'};say('Out of frame — step back in to start counting reps. Rep counter reset to 0.','');
+ hint('');shown={k:'lost'};say('Out of frame — step back in to start counting reps. Rep counter reset to 0.','');
  $('fl').textContent='Out of frame';$('fp').textContent='--';$('fm').style.width='0'}
 function armCd(){cd=performance.now()+5000;cdN=0}
 function drawOv(W,H,lines){const now=performance.now();
@@ -229,14 +262,14 @@ function drawOv(W,H,lines){const now=performance.now();
   ctx.font='900 '+(W*.45)+'px system-ui';ctx.lineWidth=W*.02;sh(n,W/2,H*.52);
   ctx.font='800 '+(W*.055)+'px system-ui';ctx.lineWidth=W*.01;sh('Get in position',W/2,H*.62);ctx.restore();
   if(n!==cdN){cdN=n;beep(660)}}
- if(lines){const fs=W*.04;ctx.save();ctx.textAlign='center';ctx.font='800 '+fs+'px system-ui';
-  ctx.fillStyle='rgba(255,61,61,.92)';ctx.fillRect(0,H*.04,W,fs*(lines.length*1.4+.8));
-  ctx.fillStyle='#fff';lines.forEach((t,i)=>ctx.fillText(t,W/2,H*.04+fs*(1.2+i*1.4)));ctx.restore()}}
+ if(lines){const fs=W*.036;ctx.save();ctx.textAlign='center';ctx.font='700 '+fs+'px system-ui';
+  ctx.fillStyle='rgba(23,11,52,.82)';ctx.fillRect(0,H*.04,W,fs*(lines.length*1.4+.8));
+  ctx.fillStyle='#ffe400';lines.forEach((t,i)=>ctx.fillText(t,W/2,H*.04+fs*(1.2+i*1.4)));ctx.restore()}}
 function beep(f){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f||880;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.12);navigator.vibrate&&navigator.vibrate(60)}catch(e){}}
 const avgForm=()=>st.forms.length?Math.round(st.forms.reduce((a,b)=>a+b,0)/st.forms.length):0;
 function ui(rep){$('avg').textContent=avgForm()?avgForm()+'%':'–';$('reps').textContent=st.reps;$('clean').textContent=st.clean;$('last').textContent=st.times.length?st.times[st.times.length-1].toFixed(1):'–';
  if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop')}}
-function reset(){st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;shown={k:''};ui();$('clock').textContent='0:00'}
+function reset(){st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();$('clock').textContent='0:00'}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
@@ -262,7 +295,7 @@ async function start(){
  if(!running){running=true;const tick=async()=>{if(!running)return;
   if(vid.readyState>=2&&!busy&&vid.currentTime!==lastT){busy=true;lastT=vid.currentTime;try{await pose.send({image:vid})}catch(e){}busy=false}
   requestAnimationFrame(tick)};tick()}}
-function halt(){running=false;camTok++;cd=0;unlockScreen();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+function halt(){running=false;camTok++;cd=0;lostAt=0;missAt=0;hint('');unlockScreen();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const getStream=async()=>{const base={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}};let err;
