@@ -26,14 +26,15 @@ video{display:none}
 .form{margin:12px 0;border-radius:16px;padding:12px 14px;background:#ffffff14;border:3px solid var(--yl);transition:background .2s,border-color .2s,box-shadow .2s}
 .form.ok{border-color:var(--ok);box-shadow:0 0 24px #9dff3b66;background:#9dff3b1f}
 .form.bad{border-color:var(--bad);box-shadow:0 0 24px #ff3d3d88;background:#ff3d3d26}
+.form.warn{border-color:#ffbd3f;box-shadow:0 0 24px #ffbd3f66;background:#ffbd3f1a}
 .fh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .fh strong{font-size:19px;font-weight:900}.fh b{font-size:36px;font-weight:900;color:var(--yl)}
-.form.ok .fh b{color:var(--ok)}.form.bad .fh b{color:var(--bad)}
+.form.ok .fh b{color:var(--ok)}.form.bad .fh b{color:var(--bad)}.form.warn .fh b{color:#ffbd3f}
 .meter{height:16px;border-radius:99px;background:#ffffff26;overflow:hidden;margin:8px 0}
 .meter i{display:block;height:100%;width:0;background:var(--yl);border-radius:99px;transition:width .15s,background .2s}
-.form.ok .meter i{background:var(--ok)}.form.bad .meter i{background:var(--bad)}
+.form.ok .meter i{background:var(--ok)}.form.bad .meter i{background:var(--bad)}.form.warn .meter i{background:#ffbd3f}
 #tip{font-weight:700}
-#vhint{font-size:13px;font-weight:600;color:var(--yl);opacity:.9;margin-top:4px}
+#vhint{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;background:#ffbd3f22;border:1px solid #ffbd3f88;color:#ffe19a;margin-top:7px;font-size:13px;font-weight:700}
 .guide{background:#ffffff14;border:2px solid #ffffff2e;border-radius:14px;padding:10px 14px;margin:10px 0}
 .guide summary{font-weight:900;cursor:pointer}
 .guide h3{margin:10px 0 2px;font-size:14px;color:var(--yl)}.guide p{margin:0;font-size:15px}
@@ -60,12 +61,14 @@ p.hint{opacity:.75;font-size:14px}
 .top{display:flex;align-items:center;gap:12px;margin-bottom:6px}.top h1{margin:0;font-size:28px}.top button{flex:none}
 .voicebar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0;padding:7px;background:#ffffff12;border:1px solid #ffffff2e;border-radius:12px}
 .voicebar .voice-title{font-size:12px;font-weight:800;color:var(--yl);margin-right:auto}
-.voicebar button,.voicebar select{font-size:13px;min-height:36px;padding:6px 10px;border-radius:9px}
+.voicebar button,.voicebar select{font-size:13px;min-height:44px;padding:7px 10px;border-radius:9px}
 .voicebar button{display:inline-flex;align-items:center;justify-content:center}
 .voicebar button[aria-pressed="true"]{box-shadow:0 0 0 2px #fff inset}
 .voicebar select{background:#39205f;color:#fff;border:1px solid #ffffff55;font-weight:700}
 .voicebar .testvoice{background:#ffffff26}
-@media(max-width:420px){.voicebar{gap:5px}.voicebar .voice-title{width:100%}.voicebar button,.voicebar select{flex:1}}
+.voicebar .voice-status{font-size:12px;font-weight:800;color:#8df8ff;padding:5px 8px;border-radius:999px;background:#16b8c322;border:1px solid #16b8c366;white-space:nowrap}
+.stage{position:relative}
+@media(max-width:420px){.ctl>*{min-height:48px}.voicebar{gap:5px}.voicebar .voice-title{width:100%}.voicebar button,.voicebar select{flex:1}.voicebar .voice-status{flex-basis:100%;text-align:center}}
 .hero h1{font-size:44px;margin:6px 0}.hero p{margin:0 0 6px;opacity:.9;font-size:17px}
 .how{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;padding:0;list-style:none;margin:12px 0}
 .how li{background:#ffffff14;border:2px solid #ffffff2e;border-radius:14px;padding:10px 12px;font-size:14px}
@@ -84,9 +87,9 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 </script>
 <section id="home">
  <div class="hero"><h1>Form Coach</h1><p>Point your phone at yourself for a live form coach. It tracks your joints, counts clean reps and shows right away when something is off.</p></div>
- <ul class="how"><li><b>1. Pick</b>Choose an exercise below.</li><li><b>2. Film</b>Prop your phone so your whole body shows from the side.</li><li><b>3. Watch the bar</b>Green means good form, red tells you what to fix.</li></ul>
+ <ul class="how"><li><b>1. Pick</b>Choose an exercise below.</li><li><b>2. Film</b>Prop your phone so your whole body shows from the side.</li><li><b>3. Watch the bar</b>Green means solid form; amber gives you a gentle adjustment cue.</li></ul>
  <button class="big" id="startw">Start workout</button>
- <div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button></div>
+ <div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button><span class="voice-status" data-voice-status aria-live="polite">English • Female</span></div>
  <h2>Choose an exercise</h2>
  <div class="pills" id="hgrid"><button><b>Deadlift</b><small>Hamstrings, glutes, back</small></button><button><b>Squat</b><small>Quads, glutes</small></button><button><b>Push-up</b><small>Chest, triceps, core</small></button><button><b>Bicep curl</b><small>Biceps</small></button><button><b>Shoulder press</b><small>Shoulders, triceps</small></button></div>
  <h2>Saved sets</h2>
@@ -95,7 +98,7 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 </section>
 <section id="work" hidden>
 <div class="top"><button class="alt" id="homeb">← Home</button><h1>Form Coach</h1></div>
-<div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button></div>
+<div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button><span class="voice-status" data-voice-status aria-live="polite">English • Female</span></div>
 <div class="pills" id="pills"></div>
 <div class="stage"><canvas id="cv" width="360" height="480"></canvas></div>
 <video id="vid" playsinline muted></video>
@@ -105,6 +108,8 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
  <button class="alt" id="flip">Flip camera</button>
  <label class="btn alt">Record video<input id="rec" type="file" accept="video/*" capture="environment" hidden></label>
  <label class="btn alt">Open video<input id="file" type="file" accept="video/*" hidden></label>
+ <button class="alt" id="pause" aria-pressed="false">Pause</button>
+ <button class="alt" id="reset">Reset</button>
  <button class="alt" id="stop">Stop</button>
 </div>
 <details class="guide"><summary id="gt">How to do it</summary><div id="gb"></div></details>
@@ -155,44 +160,56 @@ const EX={
 };
 const TXT={head:'Head {}° vs back',torso:'Torso {}° from vertical',hip:'Hip {}°',knee:'Knee {}°',shin:'Shin {}° from vertical',elbow:'Elbow {}°',body:'Body line {}°',arm:'Arm {}° from side'};
 let ex='deadlift',pose,running=false,busy=false,stream=null,sm=null,sets=[],ac=null;
-let wl=null,mirror=false,cd=0,cdN=0,camTok=0,facing=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)?'environment':'user',form=100,sa={},lastT=-1,lostAt=0,missAt=0,fdir=1,objUrl=null,shown={k:''},want={k:'',at:0},st;try{sets=JSON.parse(localStorage.getItem('fc-sets')||'[]')}catch(e){}
+let wl=null,mirror=false,cd=0,cdN=0,camTok=0,paused=false,pauseAt=0,facing=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)?'environment':'user',form=100,sa={},lastT=-1,lostAt=0,missAt=0,fdir=1,objUrl=null,shown={k:''},want={k:'',at:0},st;try{sets=JSON.parse(localStorage.getItem('fc-sets')||'[]')}catch(e){}
 if(!Array.isArray(sets))sets=[];
 
 // Speech is entirely browser-native. Voices often arrive asynchronously (especially on Android),
 // so refresh the matching voice both at boot and whenever the browser announces new voices.
 const synth=window.speechSynthesis||null;
-let voiceOn=true,voiceGender='female',voiceList=[],selectedVoice=null,lastMediumAt=0,lastHighAt=0,lastMediumKey='';
+let voiceOn=true,voiceGender='female',voiceList=[],selectedVoice=null,femaleVoice=null,lastMediumAt=0,lastHighAt=0,lastCueAt=new Map(),lastCuePick=new Map(),englishVoiceCount=0,englishVoiceTotal=0;
 try{voiceOn=localStorage.getItem('fc-voice-on')!=='false';voiceGender=localStorage.getItem('fc-voice-gender')==='male'?'male':'female'}catch(e){}
-const femaleNames=/jenny|aria|sonia|samantha|zira|eva|female|woman|victoria|karen|moira|tessa|serena|google uk english female/i;
-const maleNames=/guy|ryan|daniel|matthew|male|man|david|alex|fred|george|google uk english male/i;
-const qualityNames=/natural|neural|google|enhanced|online|premium/i;
+const femaleNames=/female|woman|jenny|aria|sonia|samantha|victoria|karen|moira|tessa|zira|hazel|susan|ava|emma|google us english|google uk english female/i;
+const maleNames=/male|man|guy|ryan|daniel|matthew|david|mark|james|arthur|oliver|george|lee|rishi|google uk english male/i;
 function chooseVoice(){
- if(!synth)return;voiceList=synth.getVoices()||[];
- const genderRx=voiceGender==='female'?femaleNames:maleNames,oppositeRx=voiceGender==='female'?maleNames:femaleNames;
- const english=voiceList.filter(v=>/^en(?:-|$)/i.test(v.lang||''));
- const candidates=english.length?english:voiceList;
- candidates.sort((a,b)=>scoreVoice(b)-scoreVoice(a));selectedVoice=candidates[0]||null;
- function scoreVoice(v){const name=(v.name||'')+' '+(v.voiceURI||''),lang=(v.lang||'').toLowerCase();let score=0;
-  score+=lang.startsWith('en-us')?100:lang.startsWith('en-gb')?95:lang.startsWith('en-in')?90:/^en(?:-|$)/.test(lang)?75:0;
-  if(genderRx.test(name))score+=65;if(oppositeRx.test(name))score-=45;if(v.gender&&String(v.gender).toLowerCase()===voiceGender)score+=55;
-  if(qualityNames.test(name))score+=35;if(v.default)score+=3;return score}
+ if(!synth)return;
+ voiceList=(synth.getVoices()||[]).filter(v=>v.lang&&v.lang.toLowerCase().startsWith('en'));
+ englishVoiceTotal=voiceList.length;
+ const localCount=voiceList.filter(v=>v.localService!==false).length;
+ englishVoiceCount=localCount||englishVoiceTotal;
+ const quality=v=>{const n=(v.name||'')+' '+(v.voiceURI||'');return /natural/i.test(n)?5:/neural/i.test(n)?4:/google/i.test(n)?3:/enhanced/i.test(n)?2:/online/i.test(n)?1:0};
+ const qualitySorted=[...voiceList].sort((a,b)=>quality(b)-quality(a));
+ const name=v=>(v.name||'')+' '+(v.voiceURI||'');
+ femaleVoice=qualitySorted.find(v=>femaleNames.test(name(v)))||qualitySorted[0]||null;
+ const maleMatch=qualitySorted.find(v=>maleNames.test(name(v)));
+ const maleFallback=qualitySorted.find(v=>v!==femaleVoice)||femaleVoice;
+ if(voiceGender==='female')selectedVoice=femaleVoice;
+ else selectedVoice=(maleMatch&&maleMatch!==femaleVoice)?maleMatch:maleFallback;
+ // If a gendered name is absent, never reuse the other profile's voice when another English option exists.
+ if(englishVoiceTotal>1&&voiceGender==='male'&&selectedVoice===femaleVoice)selectedVoice=qualitySorted.find(v=>v!==femaleVoice)||selectedVoice;
+ syncVoiceControls();
 }
+function stopSpeech(){if(synth){try{synth.cancel()}catch(e){}}}
 function saveVoicePrefs(){try{localStorage.setItem('fc-voice-on',String(voiceOn));localStorage.setItem('fc-voice-gender',voiceGender)}catch(e){};syncVoiceControls()}
-function syncVoiceControls(){document.querySelectorAll('[data-voice-toggle]').forEach(b=>{b.textContent=voiceOn?'Voice: On':'Voice: Muted';b.setAttribute('aria-pressed',String(voiceOn));b.classList.toggle('alt',!voiceOn)});document.querySelectorAll('[data-voice-gender]').forEach(s=>s.value=voiceGender)}
-function speakCoach(text,priority){if(!voiceOn||!synth||!text)return;
+function syncVoiceControls(){document.querySelectorAll('[data-voice-toggle]').forEach(b=>{b.textContent=voiceOn?'Voice: On':'Voice: Muted';b.setAttribute('aria-pressed',String(voiceOn));b.classList.toggle('alt',!voiceOn)});document.querySelectorAll('[data-voice-gender]').forEach(s=>s.value=voiceGender);document.querySelectorAll('[data-voice-status]').forEach(el=>{el.textContent='English • '+(voiceGender==='female'?'Female':'Male')})}
+function speakCoach(text,priority,cueId){if(!voiceOn||!synth||!text)return;
  const high=priority==='high',now=Date.now();
- if(!high){if(now-lastHighAt<2200||synth.speaking||now-lastMediumAt<4500)return;if(text===lastMediumKey&&now-lastMediumAt<10000)return;lastMediumAt=now;lastMediumKey=text}
- else{lastHighAt=now;lastMediumAt=now;try{synth.cancel()}catch(e){}}
- try{chooseVoice();const u=new SpeechSynthesisUtterance(text);if(selectedVoice){u.voice=selectedVoice;u.lang=selectedVoice.lang||'en-US'}else u.lang='en-US';u.rate=voiceGender==='female'?1.02:1.0;u.pitch=voiceGender==='female'?1.05:.95;u.volume=1;synth.speak(u)}catch(e){}
+ if(!high){const cueKey=priority==='medium'?(cueId||text.split('—')[0].trim().toLowerCase()):text.toLowerCase();if(now-(lastCueAt.get(cueKey)||0)<3500||now-lastMediumAt<2000||now-lastHighAt<2000)return;lastCueAt.set(cueKey,now);lastMediumAt=now}
+ else{lastHighAt=now;lastMediumAt=now;stopSpeech()}
+ try{chooseVoice();if(!selectedVoice)return;const u=new SpeechSynthesisUtterance(text);u.voice=selectedVoice;const lang=(selectedVoice&&selectedVoice.lang||'').toLowerCase();u.lang=lang.startsWith('en-gb')?'en-GB':'en-US';
+  const single=englishVoiceCount===1;u.rate=single?(voiceGender==='female'?1.03:.96):(voiceGender==='female'?1.02:.98);u.pitch=single?(voiceGender==='female'?1.18:.78):(voiceGender==='female'?1.12:.82);u.volume=1;synth.speak(u)}catch(e){}
 }
-function primeSpeech(){if(!synth)return;try{chooseVoice();const u=new SpeechSynthesisUtterance('.');u.volume=0;u.rate=1;u.pitch=1;if(selectedVoice)u.voice=selectedVoice;synth.speak(u);if(synth.paused)synth.resume()}catch(e){}}
+function primeSpeech(){if(!synth)return;try{chooseVoice();if(!selectedVoice)return;const u=new SpeechSynthesisUtterance('.');u.lang=(selectedVoice.lang||'').toLowerCase().startsWith('en-gb')?'en-GB':'en-US';u.volume=0;u.rate=1;u.pitch=1;u.voice=selectedVoice;synth.speak(u);if(synth.paused)synth.resume()}catch(e){}}
+function canSpeakTip(key){const now=Date.now();return now-(lastCueAt.get(key)||0)>=3500&&now-lastMediumAt>=2000&&now-lastHighAt>=2000}
+function varyCue(key,options){const old=lastCuePick.get(key);let choices=options.filter(t=>t!==old);if(!choices.length)choices=options;const text=choices[Math.floor(Math.random()*choices.length)];lastCuePick.set(key,text);return text}
 function coachingCue(tips){if(!tips||!tips.length)return'';const t=tips.join(' ').toLowerCase();
- if(/too bent/.test(t))return'Bend knees less';if(/chest|torso/.test(t))return'Chest up';if(/hinge/.test(t))return'Hinge at hips';if(/hip level|sag|pike|body line/.test(t))return'Keep hips level';if(/hip/.test(t))return'Hips back';if(/knee/.test(t))return'Align your knees';if(/head|neck/.test(t))return'Keep head neutral';if(/shin/.test(t))return'Shins vertical';if(/elbow|arm/.test(t))return'Keep elbows tucked';if(/ribs/.test(t))return'Ribs down';if(/swing|back/.test(t))return'Slow and controlled';return'Slow and controlled'}
-if(synth){chooseVoice();synth.onvoiceschanged=chooseVoice;if(synth.addEventListener)synth.addEventListener('voiceschanged',chooseVoice)}
+ if(/too bent/.test(t))return varyCue('knees',['Bend your knees a little less','Keep your knees softer','Let your hips lead the lift']);if(/chest|torso/.test(t))return varyCue('chest',['Chest lower','Lift your chest','Stay tall through your upper body']);if(/hinge/.test(t))return varyCue('hinge',['Hinge at your hips','Push your hips back','Lead with your hips']);if(/hip level|sag|pike|body line/.test(t))return varyCue('core',['Keep hips straight','Engage your core','Hold one strong line']);if(/hip/.test(t))return varyCue('hips',['Send your hips back','Keep your hips moving smoothly','Drive through your hips']);if(/knee/.test(t))return varyCue('knees',['Line up your knees','Track your knees over your feet','Keep your knees steady']);if(/head|neck/.test(t))return varyCue('head',['Keep your head neutral','Relax your neck','Look down naturally']);if(/shin/.test(t))return varyCue('shins',['Keep your shins vertical','Shins steady','Keep the weight close']);if(/elbow|arm/.test(t))return varyCue('arms',['Keep your elbows tucked','Hold your elbows close','Move with control']);if(/ribs/.test(t))return varyCue('ribs',['Ribs down','Brace your core','Stand tall without leaning back']);if(/swing|back/.test(t))return varyCue('control',['Slow and controlled','Stay steady','Control the movement']);return varyCue('general',['Stay smooth and controlled','Keep your form steady','Strong, steady movement'])}
+if(synth){chooseVoice();synth.onvoiceschanged=chooseVoice}
 syncVoiceControls();
-document.querySelectorAll('[data-voice-toggle]').forEach(b=>b.addEventListener('click',()=>{voiceOn=!voiceOn;saveVoicePrefs();if(voiceOn){primeSpeech();speakCoach('Voice coach ready.','high')}else if(synth){try{synth.cancel()}catch(e){}}}));
-document.querySelectorAll('[data-voice-gender]').forEach(s=>s.addEventListener('change',()=>{voiceGender=s.value==='male'?'male':'female';saveVoicePrefs();chooseVoice()}));
-document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('click',()=>{primeSpeech();speakCoach(voiceGender==='female'?'I am ready to coach you. Let us get strong.':'I am ready to coach you. Let us get strong.','high')}));
+// A user gesture unlocks native speech synthesis on browsers that suspend it until interaction.
+document.addEventListener('pointerdown',function unlockOnce(){primeSpeech();document.removeEventListener('pointerdown',unlockOnce)}, {once:true});
+document.querySelectorAll('[data-voice-toggle]').forEach(b=>b.addEventListener('click',()=>{voiceOn=!voiceOn;saveVoicePrefs();if(voiceOn){primeSpeech();speakCoach('Voice coach ready.','high')}else stopSpeech()}));
+document.querySelectorAll('[data-voice-gender]').forEach(s=>s.addEventListener('change',()=>{stopSpeech();voiceGender=s.value==='male'?'male':'female';saveVoicePrefs();chooseVoice()}));
+document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('click',()=>{stopSpeech();primeSpeech();speakCoach(voiceGender==='female'?'I am ready to coach you. Let us get strong.':'I am ready to coach you. Let us get strong.','high')}));
 
 const wrap=d=>{while(d>180)d-=360;while(d<-180)d+=360;return d};
 const ang=(a,b,c)=>{const d=Math.atan2((a.x-b.x)*(c.y-b.y)-(a.y-b.y)*(c.x-b.x),(a.x-b.x)*(c.x-b.x)+(a.y-b.y)*(c.y-b.y));return Math.abs(d*180/Math.PI)};
@@ -202,13 +219,13 @@ function dot(p,r){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ct
 function tag(t,p,c,fs){ctx.font='700 '+fs+'px system-ui';const w=ctx.measureText(t).width+10;ctx.fillStyle='rgba(23,11,52,.85)';ctx.fillRect(p.x,p.y-fs,w,fs+8);ctx.fillStyle=c;ctx.fillText(t,p.x+5,p.y)}
 function hint(t){const el=$('vhint');if(!el)return;if(t){el.textContent=t;el.hidden=false}else{el.textContent='';el.hidden=true}}
 function drawSkeleton(W,H,C,okJ,bad,checked){if(!sm)return;
- const lw=Math.max(3,W*.009),col=key=>bad.has(key)?BAD:checked.has(key)?OK:'#fff',
+ const lw=Math.max(3,W*.009),col=key=>bad.has(key)?'#ffbd3f':checked.has(key)?'#43f5d0':'#fff',
   segs=[[0,1,'head'],[1,4,'torso'],[4,5,'knee'],[5,6,'shin'],[1,2,'arm'],[2,3,'elbow']],
   visJ=i=>okJ(i)||C.req.includes(i);
  segs.forEach(([ia,ib,key])=>{if(visJ(ia)&&visJ(ib)){ctx.save();if(!okJ(ia)||!okJ(ib))ctx.globalAlpha=.45;line(sm.p[ia],sm.p[ib],col(key),lw);ctx.restore()}});
  sm.p.forEach((p,i)=>{if(visJ(i)){ctx.save();if(!okJ(i))ctx.globalAlpha=.45;dot(p,lw*1.2);ctx.restore()}})}
 function drawRepHud(W){ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);
- ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('bad')===0?BAD:OK;ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215)}
+ ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('warn')===0?'#ffbd3f':'#43f5d0';ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215)}
 
 function onResults(r){
  if(!running)return;
@@ -265,7 +282,7 @@ function onResults(r){
  if(chkN)form+=.15*(100*sc/chkN-form);
  if(bad.has('body')){bad.add('torso');bad.add('knee')}if(bad.has('back'))bad.add('torso');
  const checked=new Set(C.chk.filter(c=>!c[3]||c[3].every(okJ)).map(c=>c[0])),fs=Math.max(12,W*.034);
- const col=key=>bad.has(key)?BAD:checked.has(key)?OK:'#fff';
+ const col=key=>bad.has(key)?'#ffbd3f':checked.has(key)?'#43f5d0':'#fff';
  drawSkeleton(W,H,C,okJ,bad,checked);
  const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s},
   labJ={head:[0,1,4],torso:[1,4],hip:[1,4,5],knee:[4,5,6],shin:[5,6],elbow:[1,2,3],body:[1,4,6],arm:[1,2]},
@@ -274,8 +291,9 @@ function onResults(r){
  // range bar
  const mv=C.inv?180-M[C.m]:M[C.m],bx=W-W*.07,by=H*.2,bh=H*.45,f=Math.min(1,Math.max(0,(M[C.m]-C.lo)/(180-C.lo)));
  ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
- ctx.fillStyle=bad.size?BAD:OK;ctx.fillRect(bx,by+bh*(1-f),W*.035,bh*f);
+ ctx.fillStyle=bad.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-f),W*.035,bh*f);
  ctx.fillStyle='#fff';ctx.font=(fs*.8)+'px system-ui';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
+ const gaugeY=by+bh*(1-f);ctx.fillStyle='#fff';ctx.fillRect(bx-W*.012,gaugeY-2,W*.06,4);ctx.font='800 '+(fs*.85)+'px system-ui';ctx.fillText(Math.round(M[C.m])+'°',bx-W*.13,Math.max(fs,gaugeY-fs*.35));
  // big rep counter
  drawRepHud(W);
  drawOv(W,H);
@@ -287,9 +305,9 @@ function onResults(r){
   if(mv>C.ret){st.phase='up';if(st.min<C.bot){st.reps++;if(!st.bad)st.clean++;st.times.push((now-st.t0)/1000);st.forms.push(st.fn?st.fs/st.fn:form);ui(true)}}}
  if(on&&!st.start)st.start=now;
  const pct=Math.round(form);$('fp').textContent=pct+'%';$('fm').style.width=pct+'%';
- hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'bad':'ok',tips.length?'Fix your form':'Form on point');
+ hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'warn':'ok',tips.length?'Fix your form':'Form on point');
  if(on&&st.phase==='down'){st.fs+=form;st.fn++}
- if(tips.length)speakCoach(coachingCue(tips),'medium');
+ if(tips.length){if(canSpeakTip(tips[0]))speakCoach(coachingCue(tips),'medium',tips[0])}else if(canSpeakTip('positive'))speakCoach(varyCue('positive',['Great rep!','Clean form!','Strong pace!']),'medium','positive');
  if(st.start)$('clock').textContent=fmt((now-st.start)/1000);
 }
 const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -315,15 +333,15 @@ function drawOv(W,H,lines){const now=performance.now();
 function beep(f){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f||880;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.12);navigator.vibrate&&navigator.vibrate(60)}catch(e){}}
 const avgForm=()=>st.forms.length?Math.round(st.forms.reduce((a,b)=>a+b,0)/st.forms.length):0;
 function ui(rep){$('avg').textContent=avgForm()?avgForm()+'%':'–';$('reps').textContent=st.reps;$('clean').textContent=st.clean;$('last').textContent=st.times.length?st.times[st.times.length-1].toFixed(1):'–';
- if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop');speakCoach(st.reps%5===0?st.reps+'! Great pace!':String(st.reps),'high')}}
-function reset(){st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();$('clock').textContent='0:00'}
+ if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop');const msg=st.reps%10===0?st.reps+' reps! Strong work!':st.reps%5===0?st.reps+' reps! Keep pushing!':String(st.reps);speakCoach(msg,'high')}}
+function reset(cancelSpeech=true){if(cancelSpeech)stopSpeech();cd=0;cdN=0;pauseAt=0;st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();$('clock').textContent='0:00'}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
  const avg=(st.times.reduce((a,b)=>a+b,0)/st.times.length).toFixed(1);
  sets.push({ex:EX[ex].n,reps:st.reps,clean:st.clean,kg:Math.max(0,+$('kg').value||0),avg,fm:avgForm()});
  try{localStorage.setItem('fc-sets',JSON.stringify(sets))}catch(e){}
- renderSets();speakCoach('Workout complete. '+st.reps+' reps, '+st.clean+' clean.','high');reset();say('Set saved. Nice work!','ok');if(running)armCd()};
+ renderSets();stopSpeech();speakCoach('Workout complete. '+st.reps+' reps, '+st.clean+' clean.','high');reset(false);say('Set saved. Nice work!','ok');if(running)armCd()};
 function cardGrid(el,cur,pick){el.innerHTML='';Object.keys(EX).forEach(k=>{const b=document.createElement('button');
  b.innerHTML='<b>'+EX[k].n+'</b><small>'+EX[k].f+'</small>';b.className=k===cur?'on':'';if(cur)b.setAttribute('aria-pressed',k===cur);
  b.onclick=()=>pick(k);el.appendChild(b)})}
@@ -339,10 +357,11 @@ async function start(){
  if(!pose){pose=new Pose({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/'+f});
   pose.setOptions({modelComplexity:1,smoothLandmarks:true,minDetectionConfidence:.5,minTrackingConfidence:.5});pose.onResults(onResults)}
  reset();lastT=-1;armCd();
- if(!running){running=true;const tick=async()=>{if(!running)return;
-  if(vid.readyState>=2&&!busy&&vid.currentTime!==lastT){busy=true;lastT=vid.currentTime;try{await pose.send({image:vid})}catch(e){}busy=false}
-  requestAnimationFrame(tick)};tick()}}
-function halt(){running=false;camTok++;cd=0;lostAt=0;missAt=0;hint('');unlockScreen();if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ if(!running){running=true;requestAnimationFrame(tick)}lockScreen()}
+async function tick(){if(!running)return;
+ if(!paused&&vid.readyState>=2&&!busy&&vid.currentTime!==lastT){busy=true;lastT=vid.currentTime;try{await pose.send({image:vid})}catch(e){}busy=false}
+ if(running)requestAnimationFrame(tick)}
+function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const getStream=async()=>{const base={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}};let err;
@@ -350,7 +369,7 @@ const getStream=async()=>{const base={width:{ideal:1280},height:{ideal:720},fram
   try{return await navigator.mediaDevices.getUserMedia({video:fm?Object.assign({facingMode:fm},base):true,audio:false})}
   catch(e){err=e;if(e.name==='NotAllowedError')throw e;if(e.name==='NotReadableError')await sleep(400)}}
  throw err};
-async function lockScreen(){try{if(navigator.wakeLock&&!wl&&stream){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){wl=null}}
+async function lockScreen(){try{if(navigator.wakeLock&&!wl&&(running||paused||stream)){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){wl=null}}
 function unlockScreen(){try{if(wl){const w=wl;wl=null;Promise.resolve(w.release()).catch(()=>{})}}catch(e){wl=null}}
 async function startCam(){
  primeSpeech(); // mobile browsers require speech synthesis to be primed from a user gesture
@@ -361,22 +380,24 @@ async function startCam(){
   if(tok!==camTok){s2.getTracks().forEach(t=>t.stop());return}
   stream=s2;const tr=stream.getVideoTracks()[0],fm=tr&&tr.getSettings&&tr.getSettings().facingMode;
   mirror=fm?fm==='user':facing==='user'; // mirror the selfie (front) view only
-  vid.srcObject=stream;await vid.play();lockScreen();say('Loading pose model…','');start()}
+  vid.srcObject=stream;await vid.play();say('Loading pose model…','');start()}
  catch(e){say(e.name==='NotAllowedError'?'Camera is blocked. Tap the lock icon in Chrome, allow Camera, then reload.':e.name==='NotReadableError'?'Camera is busy. Close other apps that use it, then try again.':'Camera error: '+e.name+'. Try Record video instead.','bad')}}
 function flipLabel(){$('flip').textContent='Flip camera ('+(facing==='user'?'front':'rear')+')'}
 $('cam').onclick=startCam;
-$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';flipLabel();if(stream)startCam();else say((facing==='user'?'Front':'Rear')+' camera selected. Tap Live camera to start.','')};
+$('flip').onclick=()=>{stopSpeech();facing=facing==='user'?'environment':'user';flipLabel();if(stream){say('Switching camera…','');startCam()}else say((facing==='user'?'Front':'Rear')+' camera selected. Tap Live camera to start.','')};
 async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;primeSpeech();halt();
  mirror=false;objUrl=URL.createObjectURL(f);vid.src=objUrl;vid.loop=true;vid.muted=true;
  try{await vid.play();say('Loading pose model…','');start()}catch(e){say('Could not play that video.','bad')}}
 $('file').onchange=fromFile;$('rec').onchange=fromFile;
-$('stop').onclick=()=>{if(st.reps)speakCoach('Workout complete. '+st.reps+' reps, '+st.clean+' clean.','high');halt();say('Stopped.','')};
+$('stop').onclick=()=>{halt();say('Stopped.','')};
+$('pause').onclick=()=>{if(!running&&!paused)return;stopSpeech();paused=!paused;if(paused){pauseAt=performance.now();running=false;$('pause').textContent='Resume';$('pause').setAttribute('aria-pressed','true');say('Workout paused. Tap Resume when you are ready.','')}else{const delta=performance.now()-pauseAt;if(st.start)st.start+=delta;if(st.t0)st.t0+=delta;if(cd)cd+=delta;pauseAt=0;lastT=-1;running=true;$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');say('Back to it.','ok');requestAnimationFrame(tick);lockScreen()}};
+$('reset').onclick=()=>{stopSpeech();reset(false);say('Workout reset.','');if(running)armCd()};
 const safe=f=>{try{f()}catch(e){showErr(e)}};
 safe(()=>{$('kg').oninput=()=>{if(+$('kg').value<0)$('kg').value=0}});
 safe(()=>document.querySelectorAll('.clr').forEach(b=>b.onclick=()=>{if(sets.length&&confirm('Clear all saved sets?')){sets=[];try{localStorage.removeItem('fc-sets')}catch(e){}renderSets()}}));
 safe(()=>{$('homeb').onclick=()=>{halt();reset();say('Pick an exercise and film yourself from the side.','');show('home')};$('startw').onclick=()=>go()});
 safe(()=>cardGrid($('hgrid'),null,go));
-safe(()=>{flipLabel();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&running)lockScreen()})});
+safe(()=>{flipLabel();window.addEventListener('resize',()=>{lastT=-1});window.addEventListener('orientationchange',()=>{lastT=-1});vid.addEventListener('resize',()=>{lastT=-1});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&(running||paused))lockScreen()})});
 safe(()=>{reset();pills();guide();renderSets()});
 loadPose().catch(()=>showMsg('The pose-tracking library could not load (offline or blocked). The app still works, but camera tracking needs an internet connection.','pose'));
 }catch(e){showErr(e)}}
