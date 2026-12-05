@@ -68,6 +68,7 @@ p.hint{opacity:.75;font-size:14px}
 .voicebar .testvoice{background:#ffffff26}
 .voicebar .voice-status{font-size:12px;font-weight:800;color:#8df8ff;padding:5px 8px;border-radius:999px;background:#16b8c322;border:1px solid #16b8c366;white-space:nowrap}
 .stage{position:relative}
+.orient{position:absolute;top:8px;left:8px;z-index:3;padding:4px 10px;border-radius:999px;background:rgba(23,11,52,.78);border:1px solid #ffffff55;color:#ffe400;font-size:12px;font-weight:800;pointer-events:none}
 @media(max-width:420px){.ctl>*{min-height:48px}.voicebar{gap:5px}.voicebar .voice-title{width:100%}.voicebar button,.voicebar select{flex:1}.voicebar .voice-status{flex-basis:100%;text-align:center}}
 .hero h1{font-size:44px;margin:6px 0}.hero p{margin:0 0 6px;opacity:.9;font-size:17px}
 .how{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;padding:0;list-style:none;margin:12px 0}
@@ -87,7 +88,7 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 </script>
 <section id="home">
  <div class="hero"><h1>Form Coach</h1><p>Point your phone at yourself for a live form coach. It tracks your joints, counts clean reps and shows right away when something is off.</p></div>
- <ul class="how"><li><b>1. Pick</b>Choose an exercise below.</li><li><b>2. Film</b>Prop your phone so your whole body shows from the side.</li><li><b>3. Watch the bar</b>Green means solid form; amber gives you a gentle adjustment cue.</li></ul>
+ <ul class="how"><li><b>1. Pick</b>Choose an exercise below.</li><li><b>2. Film</b>Prop your phone so your whole body shows — side or front, the view is auto-detected.</li><li><b>3. Watch the bar</b>Green means solid form; amber gives you a gentle adjustment cue.</li></ul>
  <button class="big" id="startw">Start workout</button>
  <div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button><span class="voice-status" data-voice-status aria-live="polite">English • Female</span></div>
  <h2>Choose an exercise</h2>
@@ -100,9 +101,9 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 <div class="top"><button class="alt" id="homeb">← Home</button><h1>Form Coach</h1></div>
 <div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button><span class="voice-status" data-voice-status aria-live="polite">English • Female</span></div>
 <div class="pills" id="pills"></div>
-<div class="stage"><canvas id="cv" width="360" height="480"></canvas></div>
+<div class="stage"><canvas id="cv" width="360" height="480"></canvas><div id="orient" class="orient" aria-live="polite">Auto: Side</div></div>
 <video id="vid" playsinline muted></video>
-<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side.</div><div id="vhint" hidden></div></div>
+<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side or front.</div><div id="vhint" hidden></div></div>
 <div class="ctl">
  <button id="cam">Live camera</button>
  <button class="alt" id="flip">Flip camera</button>
@@ -143,12 +144,15 @@ function loadPose(){if(typeof Pose!=='undefined')return Promise.resolve();
   sc.onerror=()=>fail('blocked');document.head.appendChild(sc)}))}
 const over=t=>v=>Math.max(0,v-t),under=t=>v=>Math.max(0,t-v);
 const VIS=.25,GRACE=1000;   // 0.25 landmark-visibility threshold, 1000 ms out-of-frame grace window
-const MIN_REP_MS=650;       // a rep must last at least this long (start -> depth -> back)
+const MIN_REP_MS=650;       // a rep must last at least this long (>=600ms minimum; start -> depth -> back)
 const LOCKOUT_ARM_MS=8000;  // a rep may only start within this window of a confirmed lockout pose
 const REST_D=.18;           // depth fraction treated as the start/lockout position
 const START_D=.30;          // depth fraction that arms the descent (meaningful range of motion)
 const RET_D=.55;            // hysteresis: depth fraction on the way back up
 const SHALLOW_D=.72;        // went most of the way down but short of depth -> coaching hint
+const DEPTH_D=.85;          // normalized depth (0=start, 1=full) a rep must reach to count
+const ORIENT_SIDE_RATIO=.30,ORIENT_FRONT_RATIO=.42; // shoulder/hip separation vs torso height: <=side, >=front
+const ORIENT_CONFIRM_MS=450,ORIENT_MIN_DWELL_MS=600,ORIENT_MIN_FRAMES=4; // anti-flicker hold (~0.5s) + dwell after a switch
 const CUE_GAP_MS=3500;      // >= 3.5 s between any two spoken cues
 const TIP_GAP_MS=2500;      // >= 2.5 s between spoken form tips
 const QUEUE_TTL_MS=2000;    // queued cues older than this are dropped instead of spoken late
@@ -156,19 +160,19 @@ const SPEECH_MAX=3;         // never queue more than this many cues
 const EX={
  deadlift:{n:'Deadlift',f:'Hamstrings, glutes, back',m:'hip',lo:60,restA:170,botA:115,lab:['head','torso','hip','knee','shin'],req:[1,4,5,6],opt:[0],
   chk:[['head',over(20),'Keep head in line with your back',[0,1,4]],['knee',under(130),'Hinge from the hips, knees too bent',[4,5,6]],['shin',over(10),'Keep shins near vertical',[5,6]]],
-  i:['Feet hip-width, dumbbell in front of your shins, soft knees.','Push hips back with a flat back until the weight nears mid-shin, then drive hips forward to stand tall.','Phone at hip height, about 2 m away, filming your side.','Head in line with your back, shins near vertical, knees only slightly bent.']},
+  i:['Feet hip-width, dumbbell in front of your shins, soft knees.','Push hips back with a flat back until the weight nears mid-shin, then drive hips forward to stand tall.','Phone at hip height, about 2 m away, filming your side or front — auto-detected.','Head in line with your back, shins near vertical, knees only slightly bent.']},
  squat:{n:'Squat',f:'Quads, glutes',m:'knee',lo:60,restA:168,botA:100,lab:['head','torso','hip','knee'],req:[4,5,6],opt:[0,1],
   chk:[['torso',over(60),'Chest up, leaning too far forward',[1,4]],['head',over(25),'Keep your head neutral',[0,1,4]]],
-  i:['Feet shoulder-width, toes slightly out, weight at your chest or arms forward.','Sit hips down and back until thighs are about parallel, then push through your heels to stand.','Side view, camera at hip height, full body in frame.','Chest up, torso not collapsing forward, head neutral.']},
+  i:['Feet shoulder-width, toes slightly out, weight at your chest or arms forward.','Sit hips down and back until thighs are about parallel, then push through your heels to stand.','Side or front view (auto-detected), camera at hip height, full body in frame.','Chest up, torso not collapsing forward, head neutral.']},
  pushup:{n:'Push-up',f:'Chest, triceps, core',m:'elbow',lo:60,restA:152,botA:100,lab:['elbow','body','head'],req:[1,2,3],opt:[0,4,6],
   chk:[['body',under(160),'Keep hips level, no sag or pike',[1,4,6]],['head',over(30),'Keep your neck neutral',[0,1,4]]],
-  i:['Hands under shoulders, body in one straight line from head to heels.','Lower until elbows reach about 90°, then press up without letting your hips drop.','Side view, phone on the floor about 2 m away.','Hips level (no sag or pike), neck neutral.']},
+  i:['Hands under shoulders, body in one straight line from head to heels.','Lower until elbows reach about 90°, then press up without letting your hips drop.','Side or front view (auto-detected), phone on the floor about 2 m away.','Hips level (no sag or pike), neck neutral.']},
  curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,restA:165,botA:80,lab:['elbow','arm','torso'],req:[1,2,3],opt:[4],
   chk:[['arm',over(20),'Pin your elbow to your side',[1,2]],['torso',over(15),'No swinging, stand tall',[1,4]]],
-  i:['Stand tall, dumbbells at your sides, elbows tucked in.','Curl until your elbow bends past 60°, squeeze, then lower slowly.','Side view at chest height, working arm facing the lens.','Elbow pinned to your side, no swinging with your back.']},
+  i:['Stand tall, dumbbells at your sides, elbows tucked in.','Curl until your elbow bends past 60°, squeeze, then lower slowly.','Side or front view (auto-detected) at chest height, working arm facing the lens.','Elbow pinned to your side, no swinging with your back.']},
  press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,restA:165,botA:68,lab:['elbow','torso'],req:[1,2,3],opt:[4],
   chk:[['back',over(12),'Ribs down, do not lean back',[1,4]]],
-  i:['Stand tall, dumbbells at shoulder height, core tight.','Press overhead until your arms are straight, then lower back to your shoulders.','Side view at chest height, full body in frame.','Ribs down, no leaning back, elbows stacked under the weights.']}
+  i:['Stand tall, dumbbells at shoulder height, core tight.','Press overhead until your arms are straight, then lower back to your shoulders.','Side or front view (auto-detected) at chest height, full body in frame.','Ribs down, no leaning back, elbows stacked under the weights.']}
 };
 const TXT={head:'Head {}° vs back',torso:'Torso {}° from vertical',hip:'Hip {}°',knee:'Knee {}°',shin:'Shin {}° from vertical',elbow:'Elbow {}°',body:'Body line {}°',arm:'Arm {}° from side'};
 let ex='deadlift',pose,running=false,busy=false,stream=null,sm=null,sets=[],ac=null;
@@ -176,6 +180,8 @@ let wl=null,mirror=false,cd=0,cdN=0,camTok=0,paused=false,pauseAt=0,facing=(type
 if(!Array.isArray(sets))sets=[];
 // live frame-loop bookkeeping (kept allocation-free so the rAF loop stays cheap on mobile)
 let poseAt=0,uiM={},boxW=360,boxH=0,popT=0;
+// Automatic Side/Front orientation + Front-view start baseline (see onResults).
+let orient='side',orientCand='',orientCandAt=0,orientCandN=0,orientChangedAt=0,frontBase=null,sideK='';
 
 // Speech is entirely browser-native. Voices often arrive asynchronously (especially on Android),
 // so refresh the matching voice both at boot and whenever the browser announces new voices.
@@ -325,6 +331,7 @@ function coachingCue(tips){if(!tips||!tips.length)return'';const t=tips.join(' '
  if(/shin/.test(t))return varyCue('shins',['Keep your shins near vertical, weight close to your legs.','Sit your hips back so your shins stay upright.','Keep the weight close, shins nice and steady.']);
  if(/elbow|arm/.test(t))return varyCue('arms',['Pin your elbow right to your side.','Keep your elbows tucked in, let your arms do the work.','Upper arm stays still, curl nice and smooth.']);
  if(/swing/.test(t))return varyCue('swing',['Easy on the swing, stand tall and control it.','Keep your torso quiet, nice strict tempo.','Slow it down a touch, no momentum.']);
+ if(/knees caving|knees out/.test(t))return varyCue('knees',['Push your knees out over your toes.','Knees out, track them over your feet.','Drive your knees gently outward as you descend.']);
  if(/ribs|lean back/.test(t))return varyCue('ribs',['Ribs down, brace your core as you press.','Stay stacked through your midsection, avoid leaning back.','Tight core, press straight overhead.']);
  if(/head|neck/.test(t))return varyCue('head',['Keep your head neutral, inline with your spine.','Relax your neck, keep an easy neutral gaze.','Long spine, keep your head lined up with your back.']);
  return varyCue('general',['Nice rep. Keep it steady.','Stay smooth and controlled.','Breathe easy, keep your posture strong.'])}
@@ -388,7 +395,13 @@ function onResults(r){
  const L=r.poseLandmarks,S={l:[7,11,13,15,23,25,27],r:[8,12,14,16,24,26,28]};
  const lv=p=>p&&(p.visibility!=null?p.visibility:0);
  const vis=k=>C.req.reduce((s,i)=>s+lv(L[S[k][i]]),0),allVis=k=>S[k].reduce((s,i)=>s+lv(L[i]),0);
- const k=vis('l')>vis('r')?'l':vis('r')>vis('l')?'r':allVis('l')>=allVis('r')?'l':'r';
+ const vL=vis('l'),vR=vis('r');
+ // Keep the tracked side stable mid-set: only switch when the other side is clearly more
+ // visible, so a momentary visibility tie never flips the joint angles (or resets smoothing) mid-rep.
+ if(!sideK)sideK=vL>=vR?'l':'r';
+ else if(sideK==='l'&&vR>vL+.4)sideK='r';
+ else if(sideK==='r'&&vL>vR+.4)sideK='l';
+ const k=sideK;
  const NM=['head','shoulder','elbow','wrist','hip','knee','ankle'],
   okJ=i=>lv(L[S[k][i]])>=VIS,
   miss=C.req.filter(i=>!okJ(i)),
@@ -396,7 +409,11 @@ function onResults(r){
  if(miss.length===C.req.length&&allVis(k)/7<VIS){drawOv(W,H);return lost()}
  lostAt=0;
  const P=S[k].map((li,i)=>({x:(mirror?1-L[li].x:L[li].x)*W,y:L[li].y*H,v:okJ(i)}));
- if(!sm||sm.k!==k)sm={k,p:P.map(q=>({x:q.x,y:q.y}))};
+ if(!sm||sm.k!==k){
+  // A genuine side switch mid-rep would jump the angles: abandon the partial rep rather than count it.
+  if(sm&&st&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH'||st.phase==='COMING_UP')){st.phase='IDLE';st.maxD=0;st.depthHit=false;st.hist.length=0;st.restAt=performance.now()}
+  sm={k,p:P.map(q=>({x:q.x,y:q.y}))};
+ }
  sm.p=sm.p.map((q,i)=>P[i].v?{x:q.x+.5*(P[i].x-q.x),y:q.y+.5*(P[i].y-q.y)}:q);
  const now=performance.now();
  if(miss.length){
@@ -422,10 +439,93 @@ function onResults(r){
  const M0={hip:ang(s,h,kn),knee:ang(h,kn,an),elbow:ang(s,el,wr),torso:Math.abs(vert(h,s)),shin:Math.abs(vert(an,kn)),
   head:Math.abs(wrap(vert(s,e)-vert(h,s))),body:ang(s,h,an),arm:180-Math.abs(vert(s,el)),back:-lean};
  const M={};for(const n in M0)M[n]=sa[n]=sa[n]==null?M0[n]:sa[n]+.45*(M0[n]-sa[n]);
+ // ---- automatic Side vs Front orientation ----
+ // Front: shoulders/hips are wide apart across the image. Side: that separation compresses
+ // (left/right landmarks stack up in profile) while torso length stays similar. The ratio is
+ // shoulder/hip separation divided by torso height (shoulder-midpoint to hip-midpoint,
+ // falling back to the tracked side's shoulder->hip segment when a far-side landmark is
+ // occluded in profile). Hysteresis bands plus a ~450ms multi-frame hold and a 600ms dwell
+ // after any switch mean natural sway can never toggle Side<->Front mid-rep.
+ let torsoNow=0;
+ const oV=i=>lv(L[i])>=VIS;
+ const bothSh=oV(11)&&oV(12),bothHip=oV(23)&&oV(24);
+ if(bothSh||bothHip){
+  if(bothSh&&bothHip)torsoNow=Math.hypot((L[11].x+L[12].x-L[23].x-L[24].x)/2,(L[11].y+L[12].y-L[23].y-L[24].y)/2);
+  else torsoNow=Math.hypot(L[S[k][1]].x-L[S[k][4]].x,L[S[k][1]].y-L[S[k][4]].y);
+  if(torsoNow>=.04){
+   const ratios=[];
+   if(bothSh)ratios.push(Math.abs(L[11].x-L[12].x)/torsoNow);
+   if(bothHip)ratios.push(Math.abs(L[23].x-L[24].x)/torsoNow);
+   const ratio=ratios.reduce((a,b)=>a+b,0)/ratios.length;
+   const cand=ratio>=ORIENT_FRONT_RATIO?'front':ratio<=ORIENT_SIDE_RATIO?'side':'';
+   if(!cand||cand===orient){orientCand='';orientCandN=0}
+   else{
+    if(cand!==orientCand){orientCand=cand;orientCandAt=now;orientCandN=1}else orientCandN++;
+    if(orientCandN>=ORIENT_MIN_FRAMES&&now-orientCandAt>=ORIENT_CONFIRM_MS&&now-orientChangedAt>=ORIENT_MIN_DWELL_MS){
+     orient=cand;orientChangedAt=now;orientCand='';orientCandN=0;frontBase=null;sa={};
+     // Depth now comes from a different signal: abandon any partial rep instead of counting across views.
+     if(st&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH'||st.phase==='COMING_UP')){st.phase='IDLE';st.maxD=0;st.depthHit=false;st.hist.length=0;st.restAt=now}
+    }
+   }
+  }
+ }
+ setText('orient','Auto: '+(orient==='front'?'Front':'Side'));
+ // ---- Front-view depth: normalized vertical travel from the start/lockout baseline ----
+ // Squats/deadlifts/push-ups drop the hips/shoulders toward the floor; curls/presses raise
+ // the wrists. Travel is measured in torso-length units from a baseline captured at the
+ // start pose (refreshed only near the start, frozen mid-rep so it never chases the rep
+ // down), so foreshortened side-plane joint angles in Front view never have to reach the
+ // side-view depth angles for a rep to count. Targets are full-rep travel in torso units.
+ let frontDepth=null;
+ if(orient==='front'&&torsoNow>=.04){
+  const hipY=bothHip?(L[23].y+L[24].y)/2:(oV(S[k][4])?L[S[k][4]].y:null);
+  const shY=bothSh?(L[11].y+L[12].y)/2:(oV(S[k][1])?L[S[k][1]].y:null);
+  const wrY=oV(15)&&oV(16)?(L[15].y+L[16].y)/2:(oV(S[k][3])?L[S[k][3]].y:hipY);
+  if(hipY!=null&&shY!=null){
+   if(!frontBase)frontBase={hipY,shY,wrY,scale:torsoNow};
+   const fb=frontBase,sc0=fb.scale||torsoNow;
+   const dHip=(hipY-fb.hipY)/sc0,dSh=(shY-fb.shY)/sc0,dWr=(fb.wrY-wrY)/sc0;
+   let fp=0;
+   if(ex==='squat')fp=dHip/.72;
+   else if(ex==='deadlift')fp=.5*(dHip/.50)+.5*(dSh/.85);
+   else if(ex==='pushup')fp=.5*(dSh/.55)+.5*(dHip/.45);
+   else if(ex==='curl')fp=dWr/.70;
+   else if(ex==='press')fp=dWr/1.05;
+   frontDepth=Math.max(-.5,Math.min(1.5,fp));
+   if(frontDepth<=REST_D&&(cd||!st||st.phase==='IDLE'||st.phase==='REP_COMPLETE')){
+    const rate=cd?.25:.12;
+    frontBase={hipY:fb.hipY+rate*(hipY-fb.hipY),shY:fb.shY+rate*(shY-fb.shY),wrY:fb.wrY+rate*(wrY-fb.wrY),scale:fb.scale+rate*(torsoNow-fb.scale)};
+   }
+  }
+ }
  // form checks are only judged while the key joints for that check are actually tracked
  const checkOn=(jts)=>!jts||jts.every(okJ),badT=new Set(),checked=[],tips=[];
  let sc=0,chkN=0;
- C.chk.forEach(c=>{if(!checkOn(c[3]))return;chkN++;const g=c[1](M[c[0]]);sc+=Math.max(0,1-g/30);if(g>0){badT.add(c[0]);tips.push(c[2])}checked.push(c[0])});
+ if(orient==='front'&&frontDepth!=null){
+  // Front form: only front-visible mechanics (level hips/shoulders, knees tracking over the
+  // feet, torso sway/lean), judged once the rep is actually under way. Sagittal side-plane
+  // angles are foreshortened in this view, so they are never allowed to fail a front rep.
+  if(frontDepth>.25){
+   const fsc=torsoNow>=.04?torsoNow:(frontBase?frontBase.scale:0);
+   const addF=(key,bad,tip)=>{chkN++;sc+=bad?0:1;if(bad){badT.add(key);tips.push(tip)}checked.push(key)};
+   if(fsc>0){
+    if(ex==='squat'){
+     if(oV(25)&&oV(26)&&oV(27)&&oV(28)){const ks=Math.abs(L[25].x-L[26].x),as=Math.abs(L[27].x-L[28].x);addF('knee',as>.03&&ks<as*.62,'Knees caving in — push your knees out over your toes')}
+     if(bothHip)addF('torso',Math.abs(L[23].y-L[24].y)>fsc*.16,'Keep your hips level, both sides even');
+    }else if(ex==='deadlift'){
+     if(bothHip)addF('torso',Math.abs(L[23].y-L[24].y)>fsc*.16,'Keep your hips level, both sides even');
+    }else if(ex==='pushup'){
+     if(bothSh)addF('body',Math.abs(L[11].y-L[12].y)>fsc*.16,'Hips and shoulders level — keep your body square');
+    }else if(ex==='curl'){
+     addF('torso',Math.abs(L[S[k][1]].x-L[S[k][4]].x)>fsc*.16,'No swinging, stand tall');
+    }else if(ex==='press'){
+     addF('back',Math.abs(L[S[k][1]].x-L[S[k][4]].x)>fsc*.14,'Ribs down, do not lean back');
+    }
+   }
+  }
+ }else{
+  C.chk.forEach(c=>{if(!checkOn(c[3]))return;chkN++;const g=c[1](M[c[0]]);sc+=Math.max(0,1-g/30);if(g>0){badT.add(c[0]);tips.push(c[2])}checked.push(c[0])});
+ }
  if(chkN)form+=.15*(100*sc/chkN-form);
  const bodyBad=badT.has('body'),backBad=badT.has('back');
  if(bodyBad){badT.add('torso');badT.add('knee')}if(backBad)badT.add('torso');
@@ -437,7 +537,11 @@ function onResults(r){
  C.lab.forEach((key,i)=>{const j=labJ[key];if(j&&!j.every(visJ))return;const pos=at[key];
   txt(TXT[key].replace('{}',Math.round(M[key])),Math.max(4,Math.min(W*.45,pos.x-W*.25)),pos.y+(i%2?fs:-fs*.4),colOf(key),fs)});
  // range bar (drawn with the same primitives, no per-frame font strings beyond the two labels)
- const mv=C.inv?180-M[C.m]:M[C.m],pp=pOf(M[C.m],C),bx=W-W*.07,by=H*.2,bh=H*.45;
+ const mv=C.inv?180-M[C.m]:M[C.m];
+ // Normalized rep depth (0=start/lockout, 1=full depth): side-plane joint-angle fraction in
+ // Side view, vertical-travel fraction in Front view. One state machine consumes either.
+ const depthNow=frontDepth!=null?frontDepth:depthFrac(mv,C);
+ const pp=frontDepth!=null?Math.max(0,Math.min(1,frontDepth)):pOf(M[C.m],C),bx=W-W*.07,by=H*.2,bh=H*.45;
  ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
  ctx.fillStyle=badT.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-pp),W*.035,bh*pp);
  ctx.font=(fs*.8)+'px system-ui';ctx.fillStyle='#fff';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
@@ -450,14 +554,14 @@ function onResults(r){
  if(cd&&now>=cd){cd=0;st.start=0;st.phase='IDLE';st.restAt=now;st.hist.length=0;beep(1320);
   speakCoach(varyCue('go',['Let\'s go. Nice and smooth.','Here we go, steady pace.','Begin when ready. Stay controlled.']),'high','go')}
  const on=!cd;
- trackRep(now,mv,tips,C);
+ trackRep(now,depthNow,tips,C);
  if(on&&!st.start)st.start=now;
  const pct=Math.round(form);
  setText('fp',pct+'%');setMeter(pct+'%');
  hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'warn':'ok',tips.length?'Fix your form':'Form on point');
  if(on&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH')){st.fs+=form;st.fn++}
  // a positive cue only during a genuine mid-rep, and spoken form tips only while moving (see trackRep)
- if(on&&st.reps>0&&!tips.length&&(st.phase==='GOING_DOWN'||st.phase==='COMING_UP')&&now-lastHighAt>=CUE_GAP_MS&&depthFrac(M[C.m],C)>.3&&depthFrac(M[C.m],C)<.9)
+ if(on&&st.reps>0&&!tips.length&&(st.phase==='GOING_DOWN'||st.phase==='COMING_UP')&&now-lastHighAt>=CUE_GAP_MS&&depthNow>.3&&depthNow<.9)
   sayCue(varyCue('positive',['Looking solid, keep that rhythm.','Nice steady tempo, breathe through it.','Form is right on point. Keep it smooth.','Strong control, stay right there.']),'rep','positive');
  if(st.start)setText('clock',fmt((now-st.start)/1000));
 }
@@ -467,54 +571,57 @@ function hold(t,c,l){const now=performance.now(),k=c+'|'+t; // a new message mus
  if(k!==want.k)want={k,at:now};
  if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);setLabel(l)}}
 // ---- per-rep state machine: IDLE -> GOING_DOWN -> AT_DEPTH -> COMING_UP -> REP_COMPLETE -> IDLE ----
-// Depth is measured as a fraction of the way from the exercise's lockout angle (restA) to its
-// required depth angle (botA), so every lift uses the same, orientation-independent scale.
-// Hysteresis (REST_D / START_D / RET_D), a median filter, MIN_REP_MS and the task window keep
-// jitter and single-frame spikes from ever counting, while full/near-full reps still register.
-// Depth fraction: 0 = start/lockout angle, 1 = required depth angle (all five lifts flex the
-// tracked joint on the way down, so this works regardless of the exercise's gauge direction).
+// Depth is a normalized progress fraction: 0 = start/lockout, 1 = full depth. In Side view it
+// comes from the tracked joint angle (restA -> botA, see depthFrac); in Front view from
+// vertical hip/shoulder/wrist travel (frontDepth in onResults). Both feed this one state
+// machine, so the hysteresis and timing rules are identical in either orientation.
+// Hysteresis bands: arm the descent at START_D, require peak excursion >= DEPTH_D, leave
+// depth at RET_D on the way back up, and only complete at REST_D near lockout. Together with
+// the median filter, MIN_REP_MS (>=600ms) and the lockout-arm window, midpoint wiggles,
+// single-frame spikes and partial bounces can never count, while genuine near-full reps do.
+// A rep is counted — and announced — at the exact frame lockout is regained after valid depth.
 const depthFrac=(m,C)=>Math.max(-.5,Math.min(1.5,(C.restA-m)/(C.restA-C.botA)));
 // Gauge fill for the on-screen range bar (unchanged mapping).
 const pOf=(m,C)=>Math.max(0,Math.min(1,((C.inv?180-m:m)-C.lo)/(180-C.lo)));
-function trackRep(now,mv,tips,C){
- const d=depthFrac(mv,C),hist=st.hist;
+function trackRep(now,d,tips,C){
+ const hist=st.hist;
  hist.push(d);if(hist.length>7)hist.shift();
- // Median of the last samples guards the *arming* and *lockout* decisions against spikes;
- // momentary depth uses the current sample so a genuine bottom is never filtered away.
+ // Median-filtered depth drives every transition, so a one-frame spike at the bottom (or a
+ // momentary dip at lockout) can neither arm a rep nor complete one.
  let m=d;if(hist.length>=3){const a=hist.slice().sort((x,y)=>x-y),n=a.length;m=a[n>>1]}
- const atRest=m<=REST_D,armed=m>=START_D,full=d>=1,back=d<=RET_D;
+ const atRest=m<=REST_D,armed=m>=START_D,deep=m>=DEPTH_D,back=m<=RET_D;
  if(atRest)st.restAt=now;
  switch(st.phase){
   case 'REP_COMPLETE':st.phase='IDLE';break;                      // settle, then arm from the next lockout frame
   case 'IDLE':
    if(!cd&&armed&&now-st.restAt<=LOCKOUT_ARM_MS){                  // armed only from a recent lockout/start pose
-    st.phase='GOING_DOWN';st.t0=now;st.lockAt=st.restAt;st.maxD=d;st.bad=false;st.fs=0;st.fn=0;st.depthHit=false;
+    st.phase='GOING_DOWN';st.t0=now;st.lockAt=st.restAt;st.maxD=m;st.bad=false;st.fs=0;st.fn=0;st.depthHit=deep;
    }
    break;
   case 'GOING_DOWN':
-   if(d>st.maxD)st.maxD=d;
-   if(tips.length&&d>.4)st.bad=true;                              // judge form only inside the rep
-   if(full){st.phase='AT_DEPTH';st.depthHit=true}
+   if(m>st.maxD)st.maxD=m;
+   if(tips.length&&m>.4)st.bad=true;                              // judge form only inside the rep
+   if(deep){st.phase='AT_DEPTH';st.depthHit=true}
    else if(atRest&&now-st.t0>MIN_REP_MS){                           // bounced straight back: not a rep
     if(st.maxD>=SHALLOW_D&&!st.depthHit)sayCue(depthCue(ex),'tip','depth'); // went down, just short
     st.phase='IDLE';st.restAt=now;st.bad=false;
    }
    break;
   case 'AT_DEPTH':
-   if(d>st.maxD)st.maxD=d;
-   if(tips.length&&d>.4)st.bad=true;
+   if(m>st.maxD)st.maxD=m;
+   if(tips.length&&m>.4)st.bad=true;
    if(back){st.phase='COMING_UP';st.depthAt=now}
    break;
   case 'COMING_UP':
    if(atRest){
     const dur=now-st.lockAt;                                      // pre-dip lockout -> post-rep lockout
-    if(dur>=MIN_REP_MS&&st.depthHit&&st.maxD>=1){
+    if(dur>=MIN_REP_MS&&st.depthHit&&st.maxD>=DEPTH_D){           // minimum excursion + minimum duration
      st.reps++;if(!st.bad)st.clean++;
      st.times.push(dur/1000);st.forms.push(st.fn?st.fs/st.fn:form);
      st.phase='REP_COMPLETE';st.restAt=now;
-     ui(true);
+     ui(true); // voice announcement fires on this exact completion frame, never earlier
     }else{st.phase='IDLE';st.restAt=now}
-   }else if(full&&now-st.depthAt<450){st.phase='AT_DEPTH'}       // quick re-dip keeps the rep alive
+   }else if(deep&&now-st.depthAt<450){st.phase='AT_DEPTH'}       // quick re-dip keeps the rep alive
    break;
  }
  // form tip only while genuinely mid-rep (movement in progress), never while resting
@@ -556,7 +663,7 @@ function ui(rep){
   sayCue(repSpeech(),'rep','rep');   // silently dropped unless the workout is actively running
  }
 }
-function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'IDLE',t0:0,min:1,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],restAt:performance.now(),depthHit:false,depthAt:0,lockAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
+function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'IDLE',t0:0,min:1,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],restAt:performance.now(),depthHit:false,depthAt:0,lockAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;frontBase=null;sideK='';orientCand='';orientCandN=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
@@ -568,9 +675,9 @@ $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.',''
 function cardGrid(el,cur,pick){el.innerHTML='';Object.keys(EX).forEach(k=>{const b=document.createElement('button');
  b.innerHTML='<b>'+EX[k].n+'</b><small>'+EX[k].f+'</small>';b.className=k===cur?'on':'';if(cur)b.setAttribute('aria-pressed',k===cur);
  b.onclick=()=>pick(k);el.appendChild(b)})}
-function pills(){cardGrid($('pills'),ex,k=>{ex=k;reset();pills();guide();say(EX[k].n+' selected. Film from the side.','');if(running)armCd()})}
+function pills(){cardGrid($('pills'),ex,k=>{ex=k;reset();pills();guide();say(EX[k].n+' selected. Film from the side or front.','');if(running)armCd()})}
 function show(v){$('home').hidden=v!=='home';$('work').hidden=v!=='work';if((window.scrollY||0)>0)window.scrollTo(0,0)}
-function go(k){if(k)ex=k;halt();reset();pills();guide();say(EX[ex].n+' selected. Film from the side.','');show('work')}
+function go(k){if(k)ex=k;halt();reset();pills();guide();say(EX[ex].n+' selected. Film from the side or front.','');show('work')}
 function guide(){const C=EX[ex];$('gt').textContent=C.n+': how to do it';
  $('gb').innerHTML=['Setup','The rep','Camera','Watch for'].map((h,n)=>'<h3>'+h+'</h3><p>'+C.i[n]+'</p>').join('')}
 
@@ -594,7 +701,7 @@ async function tick(){if(!running)return;
   busy=false;
  }
  if(running)requestAnimationFrame(tick)}
-function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;if(st){st.phase='IDLE';st.hist.length=0}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;frontBase=null;sideK='';orientCand='';orientCandN=0;if(st){st.phase='IDLE';st.hist.length=0}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const getStream=async()=>{const base={width:{ideal:640},height:{ideal:480},aspectRatio:{ideal:4/3},frameRate:{ideal:24,max:30}};let err;
@@ -633,7 +740,7 @@ $('reset').onclick=()=>{stopSpeech();lastCueAt.clear();reset(false);say('Workout
 const safe=f=>{try{f()}catch(e){showErr(e)}};
 safe(()=>{$('kg').oninput=()=>{if(+$('kg').value<0)$('kg').value=0}});
 safe(()=>document.querySelectorAll('.clr').forEach(b=>b.onclick=()=>{if(sets.length&&confirm('Clear all saved sets?')){sets=[];try{localStorage.removeItem('fc-sets')}catch(e){}renderSets()}}));
-safe(()=>{$('homeb').onclick=()=>{halt();reset();say('Pick an exercise and film yourself from the side.','');show('home')};$('startw').onclick=()=>go()});
+safe(()=>{$('homeb').onclick=()=>{halt();reset();say('Pick an exercise and film yourself from the side or front.','');show('home')};$('startw').onclick=()=>go()});
 safe(()=>cardGrid($('hgrid'),null,go));
 safe(()=>{flipLabel();const onViewport=()=>{measureStage();lastT=-1;poseAt=0};window.addEventListener('resize',onViewport);window.addEventListener('orientationchange',onViewport);vid.addEventListener('resize',onViewport);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&(running||paused))lockScreen()})});
 safe(()=>{reset();pills();guide();renderSets()});
