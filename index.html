@@ -132,6 +132,8 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 function boot(){try{
 const $=id=>document.getElementById(id),cv=$('cv'),ctx=cv.getContext('2d'),vid=$('vid');
 const OK='#9dff3b',BAD='#ff3d3d';
+const isCoarse=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches;
+try{ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=isCoarse?'low':'medium'}catch(e){}
 let poseP=null;
 function loadPose(){if(typeof Pose!=='undefined')return Promise.resolve();
  return poseP||(poseP=new Promise((ok,no)=>{const sc=document.createElement('script'),fail=m=>{clearTimeout(t);poseP=null;no(new Error(m))};
@@ -140,21 +142,31 @@ function loadPose(){if(typeof Pose!=='undefined')return Promise.resolve();
   sc.onload=()=>{clearTimeout(t);const er=document.getElementById('err');if(er&&er.dataset.k==='pose')er.hidden=true;ok()};
   sc.onerror=()=>fail('blocked');document.head.appendChild(sc)}))}
 const over=t=>v=>Math.max(0,v-t),under=t=>v=>Math.max(0,t-v);
-const VIS=.25,GRACE=1000;
+const VIS=.25,GRACE=1000;   // 0.25 landmark-visibility threshold, 1000 ms out-of-frame grace window
+const MIN_REP_MS=650;       // a rep must last at least this long (start -> depth -> back)
+const LOCKOUT_ARM_MS=8000;  // a rep may only start within this window of a confirmed lockout pose
+const REST_D=.18;           // depth fraction treated as the start/lockout position
+const START_D=.30;          // depth fraction that arms the descent (meaningful range of motion)
+const RET_D=.55;            // hysteresis: depth fraction on the way back up
+const SHALLOW_D=.72;        // went most of the way down but short of depth -> coaching hint
+const CUE_GAP_MS=3500;      // >= 3.5 s between any two spoken cues
+const TIP_GAP_MS=2500;      // >= 2.5 s between spoken form tips
+const QUEUE_TTL_MS=2000;    // queued cues older than this are dropped instead of spoken late
+const SPEECH_MAX=3;         // never queue more than this many cues
 const EX={
- deadlift:{n:'Deadlift',f:'Hamstrings, glutes, back',m:'hip',lo:60,go:150,bot:110,ret:160,lab:['head','torso','hip','knee','shin'],req:[1,4,5,6],opt:[0],
+ deadlift:{n:'Deadlift',f:'Hamstrings, glutes, back',m:'hip',lo:60,restA:170,botA:115,lab:['head','torso','hip','knee','shin'],req:[1,4,5,6],opt:[0],
   chk:[['head',over(20),'Keep head in line with your back',[0,1,4]],['knee',under(130),'Hinge from the hips, knees too bent',[4,5,6]],['shin',over(10),'Keep shins near vertical',[5,6]]],
   i:['Feet hip-width, dumbbell in front of your shins, soft knees.','Push hips back with a flat back until the weight nears mid-shin, then drive hips forward to stand tall.','Phone at hip height, about 2 m away, filming your side.','Head in line with your back, shins near vertical, knees only slightly bent.']},
- squat:{n:'Squat',f:'Quads, glutes',m:'knee',lo:60,go:150,bot:100,ret:165,lab:['head','torso','hip','knee'],req:[4,5,6],opt:[0,1],
+ squat:{n:'Squat',f:'Quads, glutes',m:'knee',lo:60,restA:168,botA:100,lab:['head','torso','hip','knee'],req:[4,5,6],opt:[0,1],
   chk:[['torso',over(60),'Chest up, leaning too far forward',[1,4]],['head',over(25),'Keep your head neutral',[0,1,4]]],
   i:['Feet shoulder-width, toes slightly out, weight at your chest or arms forward.','Sit hips down and back until thighs are about parallel, then push through your heels to stand.','Side view, camera at hip height, full body in frame.','Chest up, torso not collapsing forward, head neutral.']},
- pushup:{n:'Push-up',f:'Chest, triceps, core',m:'elbow',lo:60,go:150,bot:100,ret:160,lab:['elbow','body','head'],req:[1,2,3],opt:[0,4,6],
+ pushup:{n:'Push-up',f:'Chest, triceps, core',m:'elbow',lo:60,restA:152,botA:100,lab:['elbow','body','head'],req:[1,2,3],opt:[0,4,6],
   chk:[['body',under(160),'Keep hips level, no sag or pike',[1,4,6]],['head',over(30),'Keep your neck neutral',[0,1,4]]],
   i:['Hands under shoulders, body in one straight line from head to heels.','Lower until elbows reach about 90°, then press up without letting your hips drop.','Side view, phone on the floor about 2 m away.','Hips level (no sag or pike), neck neutral.']},
- curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,go:140,bot:60,ret:155,lab:['elbow','arm','torso'],req:[1,2,3],opt:[4],
+ curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,restA:165,botA:80,lab:['elbow','arm','torso'],req:[1,2,3],opt:[4],
   chk:[['arm',over(20),'Pin your elbow to your side',[1,2]],['torso',over(15),'No swinging, stand tall',[1,4]]],
   i:['Stand tall, dumbbells at your sides, elbows tucked in.','Curl until your elbow bends past 60°, squeeze, then lower slowly.','Side view at chest height, working arm facing the lens.','Elbow pinned to your side, no swinging with your back.']},
- press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,go:60,bot:25,ret:70,lab:['elbow','torso'],req:[1,2,3],opt:[4],
+ press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,restA:165,botA:68,lab:['elbow','torso'],req:[1,2,3],opt:[4],
   chk:[['back',over(12),'Ribs down, do not lean back',[1,4]]],
   i:['Stand tall, dumbbells at shoulder height, core tight.','Press overhead until your arms are straight, then lower back to your shoulders.','Side view at chest height, full body in frame.','Ribs down, no leaning back, elbows stacked under the weights.']}
 };
@@ -162,11 +174,14 @@ const TXT={head:'Head {}° vs back',torso:'Torso {}° from vertical',hip:'Hip {}
 let ex='deadlift',pose,running=false,busy=false,stream=null,sm=null,sets=[],ac=null;
 let wl=null,mirror=false,cd=0,cdN=0,camTok=0,paused=false,pauseAt=0,facing=(typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches)?'environment':'user',form=100,sa={},lastT=-1,lostAt=0,missAt=0,fdir=1,objUrl=null,shown={k:''},want={k:'',at:0},st;try{sets=JSON.parse(localStorage.getItem('fc-sets')||'[]')}catch(e){}
 if(!Array.isArray(sets))sets=[];
+// live frame-loop bookkeeping (kept allocation-free so the rAF loop stays cheap on mobile)
+let poseAt=0,uiM={},boxW=360,boxH=0,popT=0;
 
 // Speech is entirely browser-native. Voices often arrive asynchronously (especially on Android),
 // so refresh the matching voice both at boot and whenever the browser announces new voices.
 const synth=window.speechSynthesis||null;
-let voiceOn=true,voiceGender='female',voiceList=[],selectedVoice=null,femaleVoice=null,maleVoice=null,activeUtterance=null,speakingNow=false,speechPrimed=false,lastSpeakAt=0,lastSpeechEndAt=0,lastMediumAt=0,lastHighAt=0,lastCueAt=new Map(),lastCuePick=new Map(),englishVoiceCount=0;
+let voiceOn=true,voiceGender='female',voiceList=[],selectedVoice=null,femaleVoice=null,maleVoice=null,activeUtterance=null,speakingNow=false,speechPrimed=false,lastSpeakAt=0,lastSpeechEndAt=0,lastMediumAt=0,lastHighAt=0,lastRepSpeakAt=0,lastTipAt=0,lastCueAt=new Map(),lastCuePick=new Map(),englishVoiceCount=0;
+const speechQ=[]; // small FIFO of accepted cues so the >=3.5 s spacing is measured between starts, not between requests
 try{voiceOn=localStorage.getItem('fc-voice-on')!=='false';voiceGender=localStorage.getItem('fc-voice-gender')==='male'?'male':'female'}catch(e){}
 const voiceLabel=v=>((v&&(v.name||''))+' '+(v&&(v.voiceURI||''))).toLowerCase().replace(/[^a-z]+/g,' ').trim();
 const femaleTokens=/\b(female|woman|jenny|aria|sonia|samantha|victoria|karen|zira|ava|emma|moira|tessa|hazel|susan|allison|serena|veena|lekha|nicky|libby|maisie|michelle|neerja|natasha|clara)\b|google (?:us |uk )?english female|google us english/;
@@ -224,7 +239,7 @@ function applyVoiceProfile(u){
 }
 function stopSpeech(){
  if(activeUtterance){activeUtterance.onend=null;activeUtterance.onerror=null;activeUtterance=null}
- speakingNow=false;
+ speakingNow=false;speechQ.length=0;
  if(synth){try{synth.cancel()}catch(e){}}
 }
 function isBusySpeaking(now){
@@ -252,8 +267,47 @@ function speakCoach(text,priority,cueId,force){if((!voiceOn&&!force)||!synth||!t
   synth.speak(u);
  }catch(e){speakingNow=false}
 }
+// Strict active-workout gate: workout cues are only ever spoken while a session is genuinely running.
+function voiceGate(){
+ if(!voiceOn||!synth)return false;
+ if(!running||paused)return false;     // idle/preview screen, paused, stopped or finished
+ if(cd)return false;                   // prep countdown is high priority, handled separately
+ return true;
+}
+function pumpSpeech(){
+ if(!synth||!speechQ.length)return;
+ if(speakingNow||synth.speaking||synth.pending)return; // the current utterance's onend repumps
+ const now=Date.now();
+ if(now-lastSpeakAt<CUE_GAP_MS){setTimeout(pumpSpeech,CUE_GAP_MS-(now-lastSpeakAt)+40);return}
+ if(now-lastSpeechEndAt<400){setTimeout(pumpSpeech,450);return}
+ let item=speechQ.shift();
+ while(item&&now-item.at>QUEUE_TTL_MS)item=speechQ.shift(); // never speak a stale cue minutes later
+ if(!item)return;
+ try{
+  const u=new SpeechSynthesisUtterance(item.text);
+  applyVoiceProfile(u);u.volume=1;
+  activeUtterance=u;speakingNow=true;speechPrimed=true;lastSpeakAt=now;
+  u.onend=u.onerror=()=>{if(activeUtterance===u)activeUtterance=null;speakingNow=false;lastSpeechEndAt=Date.now();pumpSpeech()};
+  if(synth.paused)synth.resume();
+  synth.speak(u);
+ }catch(e){speakingNow=false}
+}
+// Checks the gate/cooldowns, then queues. Raw speakCoach() output is never used for workout cueing.
+function sayCue(text,kind,cueId){
+ if(!text)return false;
+ if(!voiceGate())return false;
+ const now=Date.now(),cueKey=cueId||text.toLowerCase();
+ if(speechQ.length>=SPEECH_MAX)return false;
+ if(now-(lastCueAt.get(cueKey)||0)<CUE_GAP_MS)return false;
+ if(kind==='rep'){if(now-lastRepSpeakAt<CUE_GAP_MS||now-lastHighAt<CUE_GAP_MS)return false;lastRepSpeakAt=now;lastHighAt=now}
+ else if(kind==='tip'){if(now-lastTipAt<TIP_GAP_MS)return false;lastTipAt=now}
+ else if(now-lastHighAt<CUE_GAP_MS)return false;
+ lastCueAt.set(cueKey,now);
+ speechQ.push({text,at:now});
+ if(!speakingNow)pumpSpeech();
+ return true;
+}
 function primeSpeech(){if(!synth||speechPrimed||!voiceOn)return;try{const u=new SpeechSynthesisUtterance(' ');applyVoiceProfile(u);u.volume=0;speechPrimed=true;if(synth.paused)synth.resume();synth.speak(u)}catch(e){}}
-function canSpeakTip(key,cooldown){const now=Date.now();return !isBusySpeaking(now)&&now-(lastCueAt.get(key)||0)>=(cooldown||5500)&&now-lastMediumAt>=3200&&now-lastHighAt>=2500&&now-lastSpeechEndAt>=1200}
 function varyCue(key,options){const old=lastCuePick.get(key);let choices=options.filter(t=>t!==old);if(!choices.length)choices=options;const text=choices[Math.floor(Math.random()*choices.length)];lastCuePick.set(key,text);return text}
 const NUM_WORDS=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen','Twenty'];
 const repWord=n=>NUM_WORDS[n]||String(n);
@@ -276,37 +330,59 @@ function coachingCue(tips){if(!tips||!tips.length)return'';const t=tips.join(' '
  return varyCue('general',['Nice rep. Keep it steady.','Stay smooth and controlled.','Breathe easy, keep your posture strong.'])}
 if(synth){chooseVoice();synth.onvoiceschanged=chooseVoice}
 syncVoiceControls();
-document.querySelectorAll('[data-voice-toggle]').forEach(b=>b.addEventListener('click',()=>{voiceOn=!voiceOn;saveVoicePrefs();if(voiceOn)speakCoach(varyCue('voice-on',VOICE_ON_CUES),'high','voice-on');else stopSpeech()}));
+document.querySelectorAll('[data-voice-toggle]').forEach(b=>b.addEventListener('click',()=>{voiceOn=!voiceOn;saveVoicePrefs();
+ if(voiceOn){if(voiceGate())speakCoach(varyCue('voice-on',VOICE_ON_CUES),'high','voice-on')} // confirm only mid-workout
+ else stopSpeech()}));
 document.querySelectorAll('[data-voice-gender]').forEach(s=>s.addEventListener('change',()=>{stopSpeech();voiceGender=s.value==='male'?'male':'female';saveVoicePrefs();chooseVoice()}));
-document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('click',()=>{speakCoach(varyCue('test',TEST_CUES),'high','test',true)}));
+document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('click',()=>{
+ const say=()=>speakCoach(varyCue('test',TEST_CUES),'high','test',true); // manual test: works in any session state
+ say();
+ if(!selectedVoice)setTimeout(()=>{chooseVoice();if(voiceList.length)say()},350); // voices often arrive late on Android
+}));
 
 const wrap=d=>{while(d>180)d-=360;while(d<-180)d+=360;return d};
 const ang=(a,b,c)=>{const d=Math.atan2((a.x-b.x)*(c.y-b.y)-(a.y-b.y)*(c.x-b.x),(a.x-b.x)*(c.x-b.x)+(a.y-b.y)*(c.y-b.y));return Math.abs(d*180/Math.PI)};
 const vert=(a,b)=>Math.atan2(b.x-a.x,-(b.y-a.y))*180/Math.PI;
 function line(a,b,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
 function dot(p,r){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill()}
+function txt(t,x,y,c,fs,w){ctx.font='700 '+fs+'px system-ui';if(w)ctx.lineWidth=w;const d=ctx.textAlign;ctx.textAlign='left';if(w)ctx.strokeText(t,x,y);ctx.fillStyle=c;ctx.fillText(t,x,y);ctx.textAlign=d;return ctx.measureText(t).width}
 function tag(t,p,c,fs){ctx.font='700 '+fs+'px system-ui';const w=ctx.measureText(t).width+10;ctx.fillStyle='rgba(23,11,52,.85)';ctx.fillRect(p.x,p.y-fs,w,fs+8);ctx.fillStyle=c;ctx.fillText(t,p.x+5,p.y)}
-function hint(t){const el=$('vhint');if(!el)return;if(t){el.textContent=t;el.hidden=false}else{el.textContent='';el.hidden=true}}
+// DOM writes are skipped unless the displayed value actually changed (no layout thrash in the rAF loop)
+function setText(id,val){if(uiM[id]===val)return;uiM[id]=val;const el=$(id);if(el&&el.textContent!==val)el.textContent=val}
+function setMeter(val){if(uiM.fm===val)return;uiM.fm=val;const el=$('fm');if(el)el.style.width=val}
+function setHint(t){t=t||'';if(uiM.vh===t)return;uiM.vh=t;const el=$('vhint');if(!el)return;
+ if(t){el.textContent=t;el.hidden=false}else{el.textContent='';el.hidden=true}}
+const hint=setHint;
+function setLabel(v){if(uiM.fl===v)return;uiM.fl=v;const el=$('fl');if(el&&el.textContent!==v)el.textContent=v}
 function drawSkeleton(W,H,C,okJ,bad,checked){if(!sm)return;
  const lw=Math.max(3,W*.009),col=key=>bad.has(key)?'#ffbd3f':checked.has(key)?'#43f5d0':'#fff',
+  badB=bad.has('body'),badTorso=bad.has('torso')||badB,badKnee=bad.has('knee')||badB,badBack=bad.has('back'),
   segs=[[0,1,'head'],[1,4,'torso'],[4,5,'knee'],[5,6,'shin'],[1,2,'arm'],[2,3,'elbow']],
   visJ=i=>okJ(i)||C.req.includes(i);
- segs.forEach(([ia,ib,key])=>{if(visJ(ia)&&visJ(ib)){ctx.save();if(!okJ(ia)||!okJ(ib))ctx.globalAlpha=.45;line(sm.p[ia],sm.p[ib],col(key),lw);ctx.restore()}});
+ segs.forEach(([ia,ib,key])=>{if(visJ(ia)&&visJ(ib)){
+  let c=key==='head'?col('head'):key==='torso'?(badTorso?'#ffbd3f':checked.has('torso')?'#43f5d0':'#fff'):key==='knee'?(badKnee?'#ffbd3f':checked.has('knee')?'#43f5d0':'#fff'):
+   key==='shin'?col('shin'):key==='arm'?col('arm'):(badBack?'#ffbd3f':checked.has('back')?'#43f5d0':'#fff');
+  ctx.save();if(!okJ(ia)||!okJ(ib))ctx.globalAlpha=.45;line(sm.p[ia],sm.p[ib],c,lw);ctx.restore()}});
  sm.p.forEach((p,i)=>{if(visJ(i)){ctx.save();if(!okJ(i))ctx.globalAlpha=.45;dot(p,lw*1.2);ctx.restore()}})}
 function drawRepHud(W){ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);
  ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('warn')===0?'#ffbd3f':'#43f5d0';ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215)}
 
-function onResults(r){
- if(!running)return;
- const vw=vid.videoWidth,vh=vid.videoHeight;if(!vw||!vh)return;
- // Fit the canvas box to the video's own aspect ratio (portrait or landscape) so landmarks, which are 0..1 of the frame, sit exactly on the picture
- const box=(cv.parentElement&&cv.parentElement.clientWidth)||360,maxH=Math.round((window.innerHeight||800)*.64),
-  cssW=Math.min(box,Math.round(maxH*vw/vh)),cssH=Math.round(cssW*vh/vw);
+// Canvas sizing is cached: the stage width is only re-measured on resize/orientation change,
+// and the backing pixels only change when the aspect ratio or the CSS box really changes.
+const measureStage=()=>{boxW=(cv.parentElement&&cv.parentElement.clientWidth)||360;boxH=(window.innerHeight||800)};
+function fitCanvas(vw,vh){
+ if(!vw||!vh)return null;
+ const maxH=Math.max(180,Math.round(boxH*.64)),cssW=Math.max(160,Math.min(boxW,Math.round(maxH*vw/vh))),cssH=Math.round(cssW*vh/vw);
+ const q=Math.min(window.devicePixelRatio||1,boxW>420?2:1.5),W=Math.max(160,Math.min(1280,Math.round(cssW*q))),H=Math.max(120,Math.round(W*vh/vw));
  if(cv.style.width!==cssW+'px')cv.style.width=cssW+'px';
  if(cv.style.height!==cssH+'px')cv.style.height=cssH+'px';
- const q=Math.min(window.devicePixelRatio||1,2),W=Math.min(1920,Math.round(cssW*q)),H=Math.round(W*vh/vw),C=EX[ex];
- if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
- ctx.imageSmoothingQuality='high';
+ if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality=isCoarse?'low':'medium'}
+ return {W,H};
+}
+function onResults(r){
+ if(!running)return;
+ const vw=vid.videoWidth,vh=vid.videoHeight,size=fitCanvas(vw,vh);if(!size)return;
+ const W=size.W,H=size.H,C=EX[ex];
  if(mirror){ctx.save();ctx.translate(W,0);ctx.scale(-1,1);ctx.drawImage(vid,0,0,W,H);ctx.restore()}else ctx.drawImage(vid,0,0,W,H);
  if(!r.poseLandmarks){drawOv(W,H);return lost()}
  const L=r.poseLandmarks,S={l:[7,11,13,15,23,25,27],r:[8,12,14,16,24,26,28]};
@@ -326,76 +402,136 @@ function onResults(r){
  if(miss.length){
   missAt=missAt||now;
   if(now-missAt>=GRACE){
-   st.phase='up';st.min=180;
+   st.phase='IDLE';st.maxD=0;st.depthHit=false;st.hist.length=0;st.restAt=performance.now();
    drawSkeleton(W,H,C,okJ,new Set(),new Set());
    drawRepHud(W);
    drawOv(W,H,['Adjust camera to keep '+miss.map(i=>NM[i]).join(', ')+' in view']);
    hint('Tracking paused — low visibility on: '+miss.map(i=>NM[i]).join(', '));
    shown={k:'vis'};say('Tracking paused — adjust angle so '+miss.map(i=>NM[i]).join(', ')+' stay in view.','');
-   $('fl').textContent='Tracking paused';$('fp').textContent='--';$('fm').style.width='0';return
+   setLabel('Tracking paused');setText('fp','--');setMeter('0%');return
   }
   hint('Brief dip on '+miss.map(i=>NM[i]).join(', ')+' — keeping set active…')
  }else{
   missAt=0;
   hint(optMiss.length?'Tip: keep '+optMiss.map(i=>NM[i]).join(', ')+' in view for extra form checks.':'')
  }
- const [e,s,el,wr,h,kn,an]=sm.p;
- const noseV=lv(L[0])>=VIS,fdirX=okJ(0)?sm.p[0].x:(sm.p[1].x+sm.p[4].x)/2;
+ const pts=sm.p,s=pts[1],e=pts[0],el=pts[2],wr=pts[3],h=pts[4],kn=pts[5],an=pts[6];
+ const noseV=lv(L[0])>=VIS,fdirX=okJ(0)?pts[0].x:(pts[1].x+pts[4].x)/2;
  if(noseV)fdir+=.1*((Math.sign((mirror?1-L[0].x:L[0].x)*W-fdirX)||1)-fdir);
  const dir=fdir>=0?1:-1,lean=Math.atan2((s.x-h.x)*dir,h.y-s.y)*180/Math.PI;
  const M0={hip:ang(s,h,kn),knee:ang(h,kn,an),elbow:ang(s,el,wr),torso:Math.abs(vert(h,s)),shin:Math.abs(vert(an,kn)),
   head:Math.abs(wrap(vert(s,e)-vert(h,s))),body:ang(s,h,an),arm:180-Math.abs(vert(s,el)),back:-lean};
  const M={};for(const n in M0)M[n]=sa[n]=sa[n]==null?M0[n]:sa[n]+.45*(M0[n]-sa[n]);
- const bad=new Set(),tips=[];let sc=0,chkN=0;
- C.chk.forEach(([key,f,t,jts])=>{if(jts&&!jts.every(okJ))return;chkN++;const g=f(M[key]);sc+=Math.max(0,1-g/30);if(g>0){bad.add(key);tips.push(t)}});
+ // form checks are only judged while the key joints for that check are actually tracked
+ const checkOn=(jts)=>!jts||jts.every(okJ),badT=new Set(),checked=[],tips=[];
+ let sc=0,chkN=0;
+ C.chk.forEach(c=>{if(!checkOn(c[3]))return;chkN++;const g=c[1](M[c[0]]);sc+=Math.max(0,1-g/30);if(g>0){badT.add(c[0]);tips.push(c[2])}checked.push(c[0])});
  if(chkN)form+=.15*(100*sc/chkN-form);
- if(bad.has('body')){bad.add('torso');bad.add('knee')}if(bad.has('back'))bad.add('torso');
- const checked=new Set(C.chk.filter(c=>!c[3]||c[3].every(okJ)).map(c=>c[0])),fs=Math.max(12,W*.034);
- const col=key=>bad.has(key)?'#ffbd3f':checked.has(key)?'#43f5d0':'#fff';
- drawSkeleton(W,H,C,okJ,bad,checked);
+ const bodyBad=badT.has('body'),backBad=badT.has('back');
+ if(bodyBad){badT.add('torso');badT.add('knee')}if(backBad)badT.add('torso');
+ const fs=Math.max(12,W*.034),checkedSet=new Set(checked);
+ drawSkeleton(W,H,C,okJ,badT,checkedSet);
  const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s},
   labJ={head:[0,1,4],torso:[1,4],hip:[1,4,5],knee:[4,5,6],shin:[5,6],elbow:[1,2,3],body:[1,4,6],arm:[1,2]},
-  visJ=i=>okJ(i)||C.req.includes(i);
- C.lab.forEach((key,i)=>{if(labJ[key]&&!labJ[key].every(visJ))return;const p=at[key];tag(TXT[key].replace('{}',Math.round(M[key])),{x:Math.max(4,Math.min(W*.45,p.x-W*.25)),y:p.y+(i%2?fs:-fs*.4)},col(key),fs)});
- // range bar
- const mv=C.inv?180-M[C.m]:M[C.m],bx=W-W*.07,by=H*.2,bh=H*.45,f=Math.min(1,Math.max(0,(M[C.m]-C.lo)/(180-C.lo)));
+  visJ=i=>okJ(i)||C.req.includes(i),colOf=k=>badT.has(k)?'#ffbd3f':checkedSet.has(k)?'#43f5d0':'#fff';
+ C.lab.forEach((key,i)=>{const j=labJ[key];if(j&&!j.every(visJ))return;const pos=at[key];
+  txt(TXT[key].replace('{}',Math.round(M[key])),Math.max(4,Math.min(W*.45,pos.x-W*.25)),pos.y+(i%2?fs:-fs*.4),colOf(key),fs)});
+ // range bar (drawn with the same primitives, no per-frame font strings beyond the two labels)
+ const mv=C.inv?180-M[C.m]:M[C.m],pp=pOf(M[C.m],C),bx=W-W*.07,by=H*.2,bh=H*.45;
  ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
- ctx.fillStyle=bad.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-f),W*.035,bh*f);
- ctx.fillStyle='#fff';ctx.font=(fs*.8)+'px system-ui';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
- const gaugeY=by+bh*(1-f);ctx.fillStyle='#fff';ctx.fillRect(bx-W*.012,gaugeY-2,W*.06,4);ctx.font='800 '+(fs*.85)+'px system-ui';ctx.fillText(Math.round(M[C.m])+'°',bx-W*.13,Math.max(fs,gaugeY-fs*.35));
+ ctx.fillStyle=badT.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-pp),W*.035,bh*pp);
+ ctx.font=(fs*.8)+'px system-ui';ctx.fillStyle='#fff';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
+ const gaugeY=by+bh*(1-pp);ctx.fillRect(bx-W*.012,gaugeY-2,W*.06,4);
+ txt(Math.round(M[C.m])+'°',bx-W*.13,Math.max(fs,gaugeY-fs*.35),'#fff',fs*.85);
  // big rep counter
  drawRepHud(W);
  drawOv(W,H);
  // reps (held until the 5-second prep countdown has finished)
- if(cd&&now>=cd){cd=0;st.start=0;st.phase='up';beep(1320);speakCoach(varyCue('go',['Let\'s go. Nice and smooth.','Here we go, steady pace.','Begin when ready. Stay controlled.']),'high','go')}
+ if(cd&&now>=cd){cd=0;st.start=0;st.phase='IDLE';st.restAt=now;st.hist.length=0;beep(1320);
+  speakCoach(varyCue('go',['Let\'s go. Nice and smooth.','Here we go, steady pace.','Begin when ready. Stay controlled.']),'high','go')}
  const on=!cd;
- if(on&&st.phase==='up'&&mv<C.go){st.phase='down';st.t0=now;st.min=mv;st.bad=false;st.fs=0;st.fn=0}
- if(on&&st.phase==='down'){st.min=Math.min(st.min,mv);if(tips.length)st.bad=true;
-  if(mv>C.ret){st.phase='up';if(st.min<C.bot){st.reps++;if(!st.bad)st.clean++;st.times.push((now-st.t0)/1000);st.forms.push(st.fn?st.fs/st.fn:form);ui(true)}else if(now-st.t0>450)speakCoach(depthCue(ex),'medium','depth')}}
+ trackRep(now,mv,tips,C);
  if(on&&!st.start)st.start=now;
- const pct=Math.round(form);$('fp').textContent=pct+'%';$('fm').style.width=pct+'%';
+ const pct=Math.round(form);
+ setText('fp',pct+'%');setMeter(pct+'%');
  hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'warn':'ok',tips.length?'Fix your form':'Form on point');
- if(on&&st.phase==='down'){st.fs+=form;st.fn++}
- if(on){if(tips.length){if(now-want.at>=350&&canSpeakTip(tips[0],5500))speakCoach(coachingCue(tips),'medium',tips[0])}else if(st.reps>0&&now-lastHighAt>=8000&&canSpeakTip('positive',8500))speakCoach(varyCue('positive',['Looking solid, keep that rhythm.','Nice steady tempo, breathe through it.','Form is right on point. Keep it smooth.','Strong control, stay right there.']),'medium','positive')}
- if(st.start)$('clock').textContent=fmt((now-st.start)/1000);
+ if(on&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH')){st.fs+=form;st.fn++}
+ // a positive cue only during a genuine mid-rep, and spoken form tips only while moving (see trackRep)
+ if(on&&st.reps>0&&!tips.length&&(st.phase==='GOING_DOWN'||st.phase==='COMING_UP')&&now-lastHighAt>=CUE_GAP_MS&&depthFrac(M[C.m],C)>.3&&depthFrac(M[C.m],C)<.9)
+  sayCue(varyCue('positive',['Looking solid, keep that rhythm.','Nice steady tempo, breathe through it.','Form is right on point. Keep it smooth.','Strong control, stay right there.']),'rep','positive');
+ if(st.start)setText('clock',fmt((now-st.start)/1000));
 }
 const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function say(t,c){$('tip').textContent=t;$('form').className='form '+c}
 function hold(t,c,l){const now=performance.now(),k=c+'|'+t; // a new message must persist ~1.2s before it replaces the shown one
  if(k!==want.k)want={k,at:now};
- if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);$('fl').textContent=l}}
+ if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);setLabel(l)}}
+// ---- per-rep state machine: IDLE -> GOING_DOWN -> AT_DEPTH -> COMING_UP -> REP_COMPLETE -> IDLE ----
+// Depth is measured as a fraction of the way from the exercise's lockout angle (restA) to its
+// required depth angle (botA), so every lift uses the same, orientation-independent scale.
+// Hysteresis (REST_D / START_D / RET_D), a median filter, MIN_REP_MS and the task window keep
+// jitter and single-frame spikes from ever counting, while full/near-full reps still register.
+// Depth fraction: 0 = start/lockout angle, 1 = required depth angle (all five lifts flex the
+// tracked joint on the way down, so this works regardless of the exercise's gauge direction).
+const depthFrac=(m,C)=>Math.max(-.5,Math.min(1.5,(C.restA-m)/(C.restA-C.botA)));
+// Gauge fill for the on-screen range bar (unchanged mapping).
+const pOf=(m,C)=>Math.max(0,Math.min(1,((C.inv?180-m:m)-C.lo)/(180-C.lo)));
+function trackRep(now,mv,tips,C){
+ const d=depthFrac(mv,C),hist=st.hist;
+ hist.push(d);if(hist.length>7)hist.shift();
+ // Median of the last samples guards the *arming* and *lockout* decisions against spikes;
+ // momentary depth uses the current sample so a genuine bottom is never filtered away.
+ let m=d;if(hist.length>=3){const a=hist.slice().sort((x,y)=>x-y),n=a.length;m=a[n>>1]}
+ const atRest=m<=REST_D,armed=m>=START_D,full=d>=1,back=d<=RET_D;
+ if(atRest)st.restAt=now;
+ switch(st.phase){
+  case 'REP_COMPLETE':st.phase='IDLE';break;                      // settle, then arm from the next lockout frame
+  case 'IDLE':
+   if(!cd&&armed&&now-st.restAt<=LOCKOUT_ARM_MS){                  // armed only from a recent lockout/start pose
+    st.phase='GOING_DOWN';st.t0=now;st.lockAt=st.restAt;st.maxD=d;st.bad=false;st.fs=0;st.fn=0;st.depthHit=false;
+   }
+   break;
+  case 'GOING_DOWN':
+   if(d>st.maxD)st.maxD=d;
+   if(tips.length&&d>.4)st.bad=true;                              // judge form only inside the rep
+   if(full){st.phase='AT_DEPTH';st.depthHit=true}
+   else if(atRest&&now-st.t0>MIN_REP_MS){                           // bounced straight back: not a rep
+    if(st.maxD>=SHALLOW_D&&!st.depthHit)sayCue(depthCue(ex),'tip','depth'); // went down, just short
+    st.phase='IDLE';st.restAt=now;st.bad=false;
+   }
+   break;
+  case 'AT_DEPTH':
+   if(d>st.maxD)st.maxD=d;
+   if(tips.length&&d>.4)st.bad=true;
+   if(back){st.phase='COMING_UP';st.depthAt=now}
+   break;
+  case 'COMING_UP':
+   if(atRest){
+    const dur=now-st.lockAt;                                      // pre-dip lockout -> post-rep lockout
+    if(dur>=MIN_REP_MS&&st.depthHit&&st.maxD>=1){
+     st.reps++;if(!st.bad)st.clean++;
+     st.times.push(dur/1000);st.forms.push(st.fn?st.fs/st.fn:form);
+     st.phase='REP_COMPLETE';st.restAt=now;
+     ui(true);
+    }else{st.phase='IDLE';st.restAt=now}
+   }else if(full&&now-st.depthAt<450){st.phase='AT_DEPTH'}       // quick re-dip keeps the rep alive
+   break;
+ }
+ // form tip only while genuinely mid-rep (movement in progress), never while resting
+ if(!cd&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH')&&tips.length)sayCue(coachingCue(tips),'tip',tips[0]);
+}
 function lost(){const now=performance.now();lostAt=lostAt||now;
  if(now-lostAt<GRACE){hint('Adjusting tracking — stay in frame…');return} // 1000ms grace window before entering lost-tracking state
  if(st.reps||st.start)reset();
  hint('');shown={k:'lost'};say('Out of frame — step back in to start counting reps. Rep counter reset to 0.','');
- $('fl').textContent='Out of frame';$('fp').textContent='--';$('fm').style.width='0'}
+ setLabel('Out of frame');setText('fp','--');setMeter('0%')}
 function armCd(){cd=performance.now()+5000;cdN=0}
 function drawOv(W,H,lines){const now=performance.now();
  if(cd&&now<cd){const n=Math.ceil((cd-now)/1000),sh=(t,x,y)=>{ctx.strokeText(t,x,y);ctx.fillText(t,x,y)};
   ctx.save();ctx.textAlign='center';ctx.strokeStyle='#170b34';ctx.fillStyle='#ffe400';
   ctx.font='900 '+(W*.45)+'px system-ui';ctx.lineWidth=W*.02;sh(n,W/2,H*.52);
   ctx.font='800 '+(W*.055)+'px system-ui';ctx.lineWidth=W*.01;sh('Get in position',W/2,H*.62);ctx.restore();
-  if(n!==cdN){cdN=n;beep(660);if(n<=3)speakCoach(n===3?'Three.':n===2?'Two.':'One.','high','cd')}}
+  if(n!==cdN){cdN=n;beep(660);if(n<=3&&running&&!paused&&voiceOn)speakCoach(n===3?'Three.':n===2?'Two.':'One.','high','cd')}}
  if(lines){const fs=W*.036;ctx.save();ctx.textAlign='center';ctx.font='700 '+fs+'px system-ui';
   ctx.fillStyle='rgba(23,11,52,.82)';ctx.fillRect(0,H*.04,W,fs*(lines.length*1.4+.8));
   ctx.fillStyle='#ffe400';lines.forEach((t,i)=>ctx.fillText(t,W/2,H*.04+fs*(1.2+i*1.4)));ctx.restore()}}
@@ -409,9 +545,18 @@ function repSpeech(){
  if(fast)return fill(varyCue('rep-fast',['{w}. Nice rep.','{w}, smooth.','{w}. Good pace.','{w}, clean.']));
  return fill(varyCue('rep-clean',['{w}. Nice rep. Keep it steady.','{w}. Clean form, right on pace.','{w}. Smooth control, keep going.','That\'s {wl}. Keep that rhythm.','{w}. Strong rep, stay tall.']));
 }
-function ui(rep){$('avg').textContent=avgForm()?avgForm()+'%':'–';$('reps').textContent=st.reps;$('clean').textContent=st.clean;$('last').textContent=st.times.length?st.times[st.times.length-1].toFixed(1):'–';
- if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop');speakCoach(repSpeech(),'high','rep')}}
-function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();$('clock').textContent='0:00'}
+function ui(rep){
+ const avg=avgForm();
+ setText('avg',avg?avg+'%':'–');setText('reps',String(st.reps));setText('clean',String(st.clean));
+ setText('last',st.times.length?st.times[st.times.length-1].toFixed(1):'–');
+ if(rep){
+  beep();
+  // restart the CSS pop without forcing a synchronous layout read
+  const r=$('reps');if(r){r.classList.remove('pop');r.classList.add('pop');clearTimeout(popT);popT=setTimeout(()=>r.classList.remove('pop'),380)}
+  sayCue(repSpeech(),'rep','rep');   // silently dropped unless the workout is actively running
+ }
+}
+function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'IDLE',t0:0,min:1,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],restAt:performance.now(),depthHit:false,depthAt:0,lockAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
@@ -424,7 +569,7 @@ function cardGrid(el,cur,pick){el.innerHTML='';Object.keys(EX).forEach(k=>{const
  b.innerHTML='<b>'+EX[k].n+'</b><small>'+EX[k].f+'</small>';b.className=k===cur?'on':'';if(cur)b.setAttribute('aria-pressed',k===cur);
  b.onclick=()=>pick(k);el.appendChild(b)})}
 function pills(){cardGrid($('pills'),ex,k=>{ex=k;reset();pills();guide();say(EX[k].n+' selected. Film from the side.','');if(running)armCd()})}
-function show(v){$('home').hidden=v!=='home';$('work').hidden=v!=='work';window.scrollTo(0,0)}
+function show(v){$('home').hidden=v!=='home';$('work').hidden=v!=='work';if((window.scrollY||0)>0)window.scrollTo(0,0)}
 function go(k){if(k)ex=k;halt();reset();pills();guide();say(EX[ex].n+' selected. Film from the side.','');show('work')}
 function guide(){const C=EX[ex];$('gt').textContent=C.n+': how to do it';
  $('gb').innerHTML=['Setup','The rep','Camera','Watch for'].map((h,n)=>'<h3>'+h+'</h3><p>'+C.i[n]+'</p>').join('')}
@@ -433,16 +578,26 @@ async function start(){
  try{await loadPose()}catch(e){halt();say('Could not load the pose model (offline or blocked). Tracking needs internet; check your connection and try again.','bad');return}
  if(!vid.srcObject&&!vid.getAttribute('src'))return;
  if(!pose){pose=new Pose({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/'+f});
-  pose.setOptions({modelComplexity:1,smoothLandmarks:true,minDetectionConfidence:.5,minTrackingConfidence:.5});pose.onResults(onResults)}
- reset();lastT=-1;armCd();
+  pose.onResults(onResults)}
+ // keep the mobile CPU budget for the frame loop: lighter model + landmark smoothing on touch devices
+ pose.setOptions({modelComplexity:isCoarse?0:1,smoothLandmarks:true,minDetectionConfidence:.5,minTrackingConfidence:.6});
+ measureStage();reset();lastT=-1;poseAt=0;armCd();
  if(!running){running=true;requestAnimationFrame(tick)}lockScreen()}
+// Throttle inference on mobile (a full model pass per display frame is what caused the lag) and
+// never queue a second pose.send while one is still running.
+const POSE_MIN_MS=isCoarse?50:33;
 async function tick(){if(!running)return;
- if(!paused&&vid.readyState>=2&&!busy&&vid.currentTime!==lastT){busy=true;lastT=vid.currentTime;try{await pose.send({image:vid})}catch(e){}busy=false}
+ const now=performance.now();
+ if(!paused&&!busy&&now-poseAt>=POSE_MIN_MS&&vid.readyState>=2&&vid.currentTime!==lastT){
+  busy=true;poseAt=now;lastT=vid.currentTime;
+  try{await pose.send({image:vid})}catch(e){}
+  busy=false;
+ }
  if(running)requestAnimationFrame(tick)}
-function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;if(st){st.phase='IDLE';st.hist.length=0}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const getStream=async()=>{const base={width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}};let err;
+const getStream=async()=>{const base={width:{ideal:640},height:{ideal:480},aspectRatio:{ideal:4/3},frameRate:{ideal:24,max:30}};let err;
  for(const fm of [{exact:facing},{ideal:facing},null]){
   try{return await navigator.mediaDevices.getUserMedia({video:fm?Object.assign({facingMode:fm},base):true,audio:false})}
   catch(e){err=e;if(e.name==='NotAllowedError')throw e;if(e.name==='NotReadableError')await sleep(400)}}
@@ -468,14 +623,19 @@ async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)
  try{await vid.play();say('Loading pose model…','');start()}catch(e){say('Could not play that video.','bad')}}
 $('file').onchange=fromFile;$('rec').onchange=fromFile;
 $('stop').onclick=()=>{halt();say('Stopped.','')};
-$('pause').onclick=()=>{if(!running&&!paused)return;stopSpeech();paused=!paused;if(paused){pauseAt=performance.now();running=false;$('pause').textContent='Resume';$('pause').setAttribute('aria-pressed','true');say('Workout paused. Tap Resume when you are ready.','')}else{const delta=performance.now()-pauseAt;if(st.start)st.start+=delta;if(st.t0)st.t0+=delta;if(cd)cd+=delta;pauseAt=0;lastT=-1;running=true;$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');say('Back to it.','ok');requestAnimationFrame(tick);lockScreen()}};
+$('pause').onclick=()=>{if(!running&&!paused)return;stopSpeech();paused=!paused;
+ if(paused){pauseAt=performance.now();running=false;cd=0;cdN=0;if(st){st.phase='IDLE';st.hist.length=0;st.restAt=pauseAt}
+  $('pause').textContent='Resume';$('pause').setAttribute('aria-pressed','true');say('Workout paused. Tap Resume when you are ready.','')}
+ else{const delta=performance.now()-pauseAt;if(st.start)st.start+=delta;if(st.t0)st.t0+=delta;if(cd)cd+=delta;
+  pauseAt=0;lastT=-1;poseAt=0;running=true;st.phase='IDLE';st.hist.length=0;st.restAt=performance.now();armCd();
+  $('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');say('Back to it.','ok');requestAnimationFrame(tick);lockScreen()}};
 $('reset').onclick=()=>{stopSpeech();lastCueAt.clear();reset(false);say('Workout reset.','');if(running)armCd()};
 const safe=f=>{try{f()}catch(e){showErr(e)}};
 safe(()=>{$('kg').oninput=()=>{if(+$('kg').value<0)$('kg').value=0}});
 safe(()=>document.querySelectorAll('.clr').forEach(b=>b.onclick=()=>{if(sets.length&&confirm('Clear all saved sets?')){sets=[];try{localStorage.removeItem('fc-sets')}catch(e){}renderSets()}}));
 safe(()=>{$('homeb').onclick=()=>{halt();reset();say('Pick an exercise and film yourself from the side.','');show('home')};$('startw').onclick=()=>go()});
 safe(()=>cardGrid($('hgrid'),null,go));
-safe(()=>{flipLabel();window.addEventListener('resize',()=>{lastT=-1});window.addEventListener('orientationchange',()=>{lastT=-1});vid.addEventListener('resize',()=>{lastT=-1});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&(running||paused))lockScreen()})});
+safe(()=>{flipLabel();const onViewport=()=>{measureStage();lastT=-1;poseAt=0};window.addEventListener('resize',onViewport);window.addEventListener('orientationchange',onViewport);vid.addEventListener('resize',onViewport);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&(running||paused))lockScreen()})});
 safe(()=>{reset();pills();guide();renderSets()});
 loadPose().catch(()=>showMsg('The pose-tracking library could not load (offline or blocked). The app still works, but camera tracking needs an internet connection.','pose'));
 }catch(e){showErr(e)}}
