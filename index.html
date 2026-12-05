@@ -166,50 +166,119 @@ if(!Array.isArray(sets))sets=[];
 // Speech is entirely browser-native. Voices often arrive asynchronously (especially on Android),
 // so refresh the matching voice both at boot and whenever the browser announces new voices.
 const synth=window.speechSynthesis||null;
-let voiceOn=true,voiceGender='female',voiceList=[],selectedVoice=null,femaleVoice=null,lastMediumAt=0,lastHighAt=0,lastCueAt=new Map(),lastCuePick=new Map(),englishVoiceCount=0,englishVoiceTotal=0;
+let voiceOn=true,voiceGender='female',voiceList=[],selectedVoice=null,femaleVoice=null,maleVoice=null,activeUtterance=null,speakingNow=false,speechPrimed=false,lastSpeakAt=0,lastSpeechEndAt=0,lastMediumAt=0,lastHighAt=0,lastCueAt=new Map(),lastCuePick=new Map(),englishVoiceCount=0;
 try{voiceOn=localStorage.getItem('fc-voice-on')!=='false';voiceGender=localStorage.getItem('fc-voice-gender')==='male'?'male':'female'}catch(e){}
-const femaleNames=/female|woman|jenny|aria|sonia|samantha|victoria|karen|moira|tessa|zira|hazel|susan|ava|emma|google us english|google uk english female/i;
-const maleNames=/male|man|guy|ryan|daniel|matthew|david|mark|james|arthur|oliver|george|lee|rishi|google uk english male/i;
+const voiceLabel=v=>((v&&(v.name||''))+' '+(v&&(v.voiceURI||''))).toLowerCase().replace(/[^a-z]+/g,' ').trim();
+const femaleTokens=/\b(female|woman|jenny|aria|sonia|samantha|victoria|karen|zira|ava|emma|moira|tessa|hazel|susan|allison|serena|veena|lekha|nicky|libby|maisie|michelle|neerja|natasha|clara)\b|google (?:us |uk )?english female|google us english/;
+const maleTokens=/\b(male|man|guy|ryan|daniel|matthew|david|mark|james|arthur|rishi|oliver|george|lee|alex|aaron|tom|evan|nathan|liam|christopher|eric|roger|steffan|thomas|prabhat|mitchell|william|connor|luke)\b|google (?:us |uk )?english male/;
+const noveltyTokens=/\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|ralph)\b/;
+const isFemaleVoice=v=>{const s=voiceLabel(v);return !/\b(male|man)\b/.test(s)&&femaleTokens.test(s)};
+const isMaleVoice=v=>{const s=voiceLabel(v);return !/\b(female|woman)\b/.test(s)&&maleTokens.test(s)};
+const isSameVoice=(a,b)=>{if(!a||!b)return false;if(a===b)return true;const ua=a.voiceURI||'',ub=b.voiceURI||'',na=a.name||'',nb=b.name||'';return Boolean((ua||na)&&ua===ub&&na===nb&&a.lang===b.lang)};
+const getEnglishLocale=v=>{const l=((v&&v.lang)||'').replace(/_/g,'-').toLowerCase();return l.startsWith('en-gb')?'en-GB':l.startsWith('en-in')?'en-IN':'en-US'};
+function voiceScore(v){
+ const s=voiceLabel(v),l=((v&&v.lang)||'').replace(/_/g,'-').toLowerCase();
+ let sc=0;
+ if(noveltyTokens.test(s))sc-=20;
+ if(/\b(natural|neural)\b/.test(s))sc+=8;
+ else if(/\bpremium\b/.test(s))sc+=6;
+ else if(/\benhanced\b/.test(s))sc+=5;
+ else if(/\bgoogle\b/.test(s))sc+=4;
+ else if(/\b(online|siri)\b/.test(s))sc+=3;
+ if(/\b(jenny|aria|sonia|ava|emma|samantha|victoria|karen|zira|guy|ryan|daniel|matthew|david|mark|james|arthur|rishi)\b/.test(s))sc+=2;
+ if(l.startsWith('en-us'))sc+=1.5;else if(l.startsWith('en-gb')||l.startsWith('en-in'))sc+=1.2;
+ return sc;
+}
 function chooseVoice(){
  if(!synth)return;
- voiceList=(synth.getVoices()||[]).filter(v=>v.lang&&v.lang.toLowerCase().startsWith('en'));
- englishVoiceTotal=voiceList.length;
- const localCount=voiceList.filter(v=>v.localService!==false).length;
- englishVoiceCount=localCount||englishVoiceTotal;
- const quality=v=>{const n=(v.name||'')+' '+(v.voiceURI||'');return /natural/i.test(n)?5:/neural/i.test(n)?4:/google/i.test(n)?3:/enhanced/i.test(n)?2:/online/i.test(n)?1:0};
- const qualitySorted=[...voiceList].sort((a,b)=>quality(b)-quality(a));
- const name=v=>(v.name||'')+' '+(v.voiceURI||'');
- femaleVoice=qualitySorted.find(v=>femaleNames.test(name(v)))||qualitySorted[0]||null;
- const maleMatch=qualitySorted.find(v=>maleNames.test(name(v)));
- const maleFallback=qualitySorted.find(v=>v!==femaleVoice)||femaleVoice;
- if(voiceGender==='female')selectedVoice=femaleVoice;
- else selectedVoice=(maleMatch&&maleMatch!==femaleVoice)?maleMatch:maleFallback;
- // If a gendered name is absent, never reuse the other profile's voice when another English option exists.
- if(englishVoiceTotal>1&&voiceGender==='male'&&selectedVoice===femaleVoice)selectedVoice=qualitySorted.find(v=>v!==femaleVoice)||selectedVoice;
+ voiceList=(synth.getVoices()||[]).filter(v=>v&&v.lang&&v.lang.toLowerCase().startsWith('en'));
+ const sorted=[...voiceList].sort((a,b)=>voiceScore(b)-voiceScore(a));
+ const fMatch=sorted.find(isFemaleVoice)||null,mMatch=sorted.find(isMaleVoice)||null;
+ if(fMatch){
+  femaleVoice=fMatch;
+  const distinct=sorted.filter(v=>v!==femaleVoice&&!isSameVoice(v,femaleVoice));
+  const pool=distinct.length?distinct:sorted.filter(v=>v!==femaleVoice);
+  maleVoice=pool.find(isMaleVoice)||pool.find(v=>!isFemaleVoice(v))||pool[0]||femaleVoice;
+ }else if(mMatch){
+  maleVoice=mMatch;
+  const distinct=sorted.filter(v=>v!==maleVoice&&!isSameVoice(v,maleVoice));
+  const pool=distinct.length?distinct:sorted.filter(v=>v!==maleVoice);
+  femaleVoice=pool.find(v=>!isMaleVoice(v))||pool[0]||maleVoice;
+ }else{
+  femaleVoice=sorted[0]||null;
+  const distinct=sorted.filter(v=>v!==femaleVoice&&!isSameVoice(v,femaleVoice));
+  maleVoice=distinct[0]||sorted.find(v=>v!==femaleVoice)||femaleVoice;
+ }
+ if(voiceList.length>=2&&maleVoice===femaleVoice)maleVoice=sorted.find(v=>v!==femaleVoice)||voiceList.find(v=>v!==femaleVoice)||maleVoice;
+ englishVoiceCount=femaleVoice&&maleVoice&&femaleVoice!==maleVoice?Math.max(2,voiceList.length):voiceList.length;
+ selectedVoice=voiceGender==='male'?maleVoice:femaleVoice;
  syncVoiceControls();
 }
-function stopSpeech(){if(synth){try{synth.cancel()}catch(e){}}}
+function applyVoiceProfile(u){
+ chooseVoice();
+ if(selectedVoice)u.voice=selectedVoice;
+ u.lang=getEnglishLocale(selectedVoice);
+ const single=englishVoiceCount<=1||femaleVoice===maleVoice;
+ u.pitch=voiceGender==='female'?(single?1.18:1.12):(single?.72:.76);
+ u.rate=voiceGender==='female'?(single?.99:.98):(single?.92:.94);
+}
+function stopSpeech(){
+ if(activeUtterance){activeUtterance.onend=null;activeUtterance.onerror=null;activeUtterance=null}
+ speakingNow=false;
+ if(synth){try{synth.cancel()}catch(e){}}
+}
+function isBusySpeaking(now){
+ if(!synth)return false;
+ if(synth.speaking||synth.pending)return true;
+ if(speakingNow&&now-lastSpeakAt<4000)return true;
+ speakingNow=false;return false;
+}
 function saveVoicePrefs(){try{localStorage.setItem('fc-voice-on',String(voiceOn));localStorage.setItem('fc-voice-gender',voiceGender)}catch(e){};syncVoiceControls()}
 function syncVoiceControls(){document.querySelectorAll('[data-voice-toggle]').forEach(b=>{b.textContent=voiceOn?'Voice: On':'Voice: Muted';b.setAttribute('aria-pressed',String(voiceOn));b.classList.toggle('alt',!voiceOn)});document.querySelectorAll('[data-voice-gender]').forEach(s=>s.value=voiceGender);document.querySelectorAll('[data-voice-status]').forEach(el=>{el.textContent='English • '+(voiceGender==='female'?'Female':'Male')})}
-function speakCoach(text,priority,cueId){if(!voiceOn||!synth||!text)return;
+function speakCoach(text,priority,cueId,force){if((!voiceOn&&!force)||!synth||!text)return;
  const high=priority==='high',now=Date.now();
- if(!high){const cueKey=priority==='medium'?(cueId||text.split('—')[0].trim().toLowerCase()):text.toLowerCase();if(now-(lastCueAt.get(cueKey)||0)<3500||now-lastMediumAt<2000||now-lastHighAt<2000)return;lastCueAt.set(cueKey,now);lastMediumAt=now}
- else{lastHighAt=now;lastMediumAt=now;stopSpeech()}
- try{chooseVoice();if(!selectedVoice)return;const u=new SpeechSynthesisUtterance(text);u.voice=selectedVoice;const lang=(selectedVoice&&selectedVoice.lang||'').toLowerCase();u.lang=lang.startsWith('en-gb')?'en-GB':'en-US';
-  const single=englishVoiceCount===1;u.rate=single?(voiceGender==='female'?1.03:.96):(voiceGender==='female'?1.02:.98);u.pitch=single?(voiceGender==='female'?1.18:.78):(voiceGender==='female'?1.12:.82);u.volume=1;synth.speak(u)}catch(e){}
+ if(!high){
+  if(isBusySpeaking(now))return;
+  const cueKey=cueId||text.toLowerCase();
+  if(now-(lastCueAt.get(cueKey)||0)<5500||now-lastMediumAt<3200||now-lastHighAt<2500||now-lastSpeechEndAt<1200)return;
+  lastCueAt.set(cueKey,now);lastMediumAt=now;
+ }else{lastHighAt=now;lastMediumAt=now;stopSpeech()}
+ try{
+  const u=new SpeechSynthesisUtterance(text);
+  applyVoiceProfile(u);u.volume=1;
+  activeUtterance=u;speakingNow=true;speechPrimed=true;lastSpeakAt=now;
+  u.onend=u.onerror=()=>{if(activeUtterance===u)activeUtterance=null;speakingNow=false;lastSpeechEndAt=Date.now()};
+  if(synth.paused)synth.resume();
+  synth.speak(u);
+ }catch(e){speakingNow=false}
 }
-function primeSpeech(){if(!synth)return;try{chooseVoice();if(!selectedVoice)return;const u=new SpeechSynthesisUtterance('.');u.lang=(selectedVoice.lang||'').toLowerCase().startsWith('en-gb')?'en-GB':'en-US';u.volume=0;u.rate=1;u.pitch=1;u.voice=selectedVoice;synth.speak(u);if(synth.paused)synth.resume()}catch(e){}}
-function canSpeakTip(key){const now=Date.now();return now-(lastCueAt.get(key)||0)>=3500&&now-lastMediumAt>=2000&&now-lastHighAt>=2000}
+function primeSpeech(){if(!synth||speechPrimed||!voiceOn)return;try{const u=new SpeechSynthesisUtterance(' ');applyVoiceProfile(u);u.volume=0;speechPrimed=true;if(synth.paused)synth.resume();synth.speak(u)}catch(e){}}
+function canSpeakTip(key,cooldown){const now=Date.now();return !isBusySpeaking(now)&&now-(lastCueAt.get(key)||0)>=(cooldown||5500)&&now-lastMediumAt>=3200&&now-lastHighAt>=2500&&now-lastSpeechEndAt>=1200}
 function varyCue(key,options){const old=lastCuePick.get(key);let choices=options.filter(t=>t!==old);if(!choices.length)choices=options;const text=choices[Math.floor(Math.random()*choices.length)];lastCuePick.set(key,text);return text}
+const NUM_WORDS=['Zero','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen','Twenty'];
+const repWord=n=>NUM_WORDS[n]||String(n);
+const TEST_CUES=['Hey, I\'m your form coach. Nice rep. Keep it steady.','Ready when you are. Strong core, stay aligned, and breathe easy.','Let\'s get a clean set in. Smooth tempo, one rep at a time.','Five reps in. Looking solid. Keep that same control.'];
+const VOICE_ON_CUES=['Voice coach on. Ready when you are.','Coach audio is active. Let\'s have a strong set.','I\'m right here with you. Step in whenever you\'re ready.'];
+function depthCue(kind){
+ if(kind==='curl')return varyCue('depth-curl',['Curl a little higher at the top.','Bring the weight all the way up, full squeeze.','Give me that full curl at the top.']);
+ if(kind==='press')return varyCue('depth-press',['Press all the way up overhead.','Reach full lockout smoothly at the top.','Finish the press all the way up.']);
+ return varyCue('depth',['Drop a little deeper.','Sink just a touch lower for the full rep.','Give me a little more depth on the next one.']);
+}
 function coachingCue(tips){if(!tips||!tips.length)return'';const t=tips.join(' ').toLowerCase();
- if(/too bent/.test(t))return varyCue('knees',['Bend your knees a little less','Keep your knees softer','Let your hips lead the lift']);if(/chest|torso/.test(t))return varyCue('chest',['Chest lower','Lift your chest','Stay tall through your upper body']);if(/hinge/.test(t))return varyCue('hinge',['Hinge at your hips','Push your hips back','Lead with your hips']);if(/hip level|sag|pike|body line/.test(t))return varyCue('core',['Keep hips straight','Engage your core','Hold one strong line']);if(/hip/.test(t))return varyCue('hips',['Send your hips back','Keep your hips moving smoothly','Drive through your hips']);if(/knee/.test(t))return varyCue('knees',['Line up your knees','Track your knees over your feet','Keep your knees steady']);if(/head|neck/.test(t))return varyCue('head',['Keep your head neutral','Relax your neck','Look down naturally']);if(/shin/.test(t))return varyCue('shins',['Keep your shins vertical','Shins steady','Keep the weight close']);if(/elbow|arm/.test(t))return varyCue('arms',['Keep your elbows tucked','Hold your elbows close','Move with control']);if(/ribs/.test(t))return varyCue('ribs',['Ribs down','Brace your core','Stand tall without leaning back']);if(/swing|back/.test(t))return varyCue('control',['Slow and controlled','Stay steady','Control the movement']);return varyCue('general',['Stay smooth and controlled','Keep your form steady','Strong, steady movement'])}
+ if(/hinge|too bent/.test(t))return varyCue('hinge',['Hinge from your hips, keep a softer bend in your knees.','Push your hips back first, let your glutes take the load.','Lead with your hips, knees stay quieter.']);
+ if(/chest|leaning too far/.test(t))return varyCue('chest',['Chest up, stay tall through your upper body.','Lift your chest a little, try not to fold forward.','Proud chest, drive smoothly through your heels.']);
+ if(/hips level|sag|pike|body line/.test(t))return varyCue('core',['Strong core, stay aligned.','Keep your hips level, one solid line from head to heels.','Brace your abs so your hips stay steady.']);
+ if(/shin/.test(t))return varyCue('shins',['Keep your shins near vertical, weight close to your legs.','Sit your hips back so your shins stay upright.','Keep the weight close, shins nice and steady.']);
+ if(/elbow|arm/.test(t))return varyCue('arms',['Pin your elbow right to your side.','Keep your elbows tucked in, let your arms do the work.','Upper arm stays still, curl nice and smooth.']);
+ if(/swing/.test(t))return varyCue('swing',['Easy on the swing, stand tall and control it.','Keep your torso quiet, nice strict tempo.','Slow it down a touch, no momentum.']);
+ if(/ribs|lean back/.test(t))return varyCue('ribs',['Ribs down, brace your core as you press.','Stay stacked through your midsection, avoid leaning back.','Tight core, press straight overhead.']);
+ if(/head|neck/.test(t))return varyCue('head',['Keep your head neutral, inline with your spine.','Relax your neck, keep an easy neutral gaze.','Long spine, keep your head lined up with your back.']);
+ return varyCue('general',['Nice rep. Keep it steady.','Stay smooth and controlled.','Breathe easy, keep your posture strong.'])}
 if(synth){chooseVoice();synth.onvoiceschanged=chooseVoice}
 syncVoiceControls();
-// A user gesture unlocks native speech synthesis on browsers that suspend it until interaction.
-document.addEventListener('pointerdown',function unlockOnce(){primeSpeech();document.removeEventListener('pointerdown',unlockOnce)}, {once:true});
-document.querySelectorAll('[data-voice-toggle]').forEach(b=>b.addEventListener('click',()=>{voiceOn=!voiceOn;saveVoicePrefs();if(voiceOn){primeSpeech();speakCoach('Voice coach ready.','high')}else stopSpeech()}));
+document.querySelectorAll('[data-voice-toggle]').forEach(b=>b.addEventListener('click',()=>{voiceOn=!voiceOn;saveVoicePrefs();if(voiceOn)speakCoach(varyCue('voice-on',VOICE_ON_CUES),'high','voice-on');else stopSpeech()}));
 document.querySelectorAll('[data-voice-gender]').forEach(s=>s.addEventListener('change',()=>{stopSpeech();voiceGender=s.value==='male'?'male':'female';saveVoicePrefs();chooseVoice()}));
-document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('click',()=>{stopSpeech();primeSpeech();speakCoach(voiceGender==='female'?'I am ready to coach you. Let us get strong.':'I am ready to coach you. Let us get strong.','high')}));
+document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('click',()=>{speakCoach(varyCue('test',TEST_CUES),'high','test',true)}));
 
 const wrap=d=>{while(d>180)d-=360;while(d<-180)d+=360;return d};
 const ang=(a,b,c)=>{const d=Math.atan2((a.x-b.x)*(c.y-b.y)-(a.y-b.y)*(c.x-b.x),(a.x-b.x)*(c.x-b.x)+(a.y-b.y)*(c.y-b.y));return Math.abs(d*180/Math.PI)};
@@ -298,16 +367,16 @@ function onResults(r){
  drawRepHud(W);
  drawOv(W,H);
  // reps (held until the 5-second prep countdown has finished)
- if(cd&&now>=cd){cd=0;st.start=0;st.phase='up';beep(1320);speakCoach('Go!','high')}
+ if(cd&&now>=cd){cd=0;st.start=0;st.phase='up';beep(1320);speakCoach(varyCue('go',['Let\'s go. Nice and smooth.','Here we go, steady pace.','Begin when ready. Stay controlled.']),'high','go')}
  const on=!cd;
  if(on&&st.phase==='up'&&mv<C.go){st.phase='down';st.t0=now;st.min=mv;st.bad=false;st.fs=0;st.fn=0}
  if(on&&st.phase==='down'){st.min=Math.min(st.min,mv);if(tips.length)st.bad=true;
-  if(mv>C.ret){st.phase='up';if(st.min<C.bot){st.reps++;if(!st.bad)st.clean++;st.times.push((now-st.t0)/1000);st.forms.push(st.fn?st.fs/st.fn:form);ui(true)}}}
+  if(mv>C.ret){st.phase='up';if(st.min<C.bot){st.reps++;if(!st.bad)st.clean++;st.times.push((now-st.t0)/1000);st.forms.push(st.fn?st.fs/st.fn:form);ui(true)}else if(now-st.t0>450)speakCoach(depthCue(ex),'medium','depth')}}
  if(on&&!st.start)st.start=now;
  const pct=Math.round(form);$('fp').textContent=pct+'%';$('fm').style.width=pct+'%';
  hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'warn':'ok',tips.length?'Fix your form':'Form on point');
  if(on&&st.phase==='down'){st.fs+=form;st.fn++}
- if(tips.length){if(canSpeakTip(tips[0]))speakCoach(coachingCue(tips),'medium',tips[0])}else if(canSpeakTip('positive'))speakCoach(varyCue('positive',['Great rep!','Clean form!','Strong pace!']),'medium','positive');
+ if(on){if(tips.length){if(now-want.at>=350&&canSpeakTip(tips[0],5500))speakCoach(coachingCue(tips),'medium',tips[0])}else if(st.reps>0&&now-lastHighAt>=8000&&canSpeakTip('positive',8500))speakCoach(varyCue('positive',['Looking solid, keep that rhythm.','Nice steady tempo, breathe through it.','Form is right on point. Keep it smooth.','Strong control, stay right there.']),'medium','positive')}
  if(st.start)$('clock').textContent=fmt((now-st.start)/1000);
 }
 const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -326,28 +395,37 @@ function drawOv(W,H,lines){const now=performance.now();
   ctx.save();ctx.textAlign='center';ctx.strokeStyle='#170b34';ctx.fillStyle='#ffe400';
   ctx.font='900 '+(W*.45)+'px system-ui';ctx.lineWidth=W*.02;sh(n,W/2,H*.52);
   ctx.font='800 '+(W*.055)+'px system-ui';ctx.lineWidth=W*.01;sh('Get in position',W/2,H*.62);ctx.restore();
-  if(n!==cdN){cdN=n;beep(660);if(n<=3)speakCoach(String(n),'high')}}
+  if(n!==cdN){cdN=n;beep(660);if(n<=3)speakCoach(n===3?'Three.':n===2?'Two.':'One.','high','cd')}}
  if(lines){const fs=W*.036;ctx.save();ctx.textAlign='center';ctx.font='700 '+fs+'px system-ui';
   ctx.fillStyle='rgba(23,11,52,.82)';ctx.fillRect(0,H*.04,W,fs*(lines.length*1.4+.8));
   ctx.fillStyle='#ffe400';lines.forEach((t,i)=>ctx.fillText(t,W/2,H*.04+fs*(1.2+i*1.4)));ctx.restore()}}
 function beep(f){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f||880;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.12);navigator.vibrate&&navigator.vibrate(60)}catch(e){}}
 const avgForm=()=>st.forms.length?Math.round(st.forms.reduce((a,b)=>a+b,0)/st.forms.length):0;
+function repSpeech(){
+ const w=repWord(st.reps),wl=w.toLowerCase(),fast=st.times.length&&st.times[st.times.length-1]<1.9,fill=tpl=>tpl.replace('{w}',w).replace('{wl}',wl);
+ if(st.reps%10===0)return fill(varyCue('rep10',['{w} reps in. Strong work, keep that control.','That\'s {wl} reps. Great rhythm, stay with it.','{w} down. Moving really well, keep breathing.']));
+ if(st.reps%5===0)return fill(varyCue('rep5',['{w} reps in. Looking solid.','That\'s {wl}. Nice pace, keep it steady.','{w} reps down. Strong control, stay locked in.']));
+ if(st.bad)return fill(varyCue('rep-fix',['{w}. Tighter form on the next one.','{w}. Slow it down just a touch.','That\'s {wl}. Reset your posture, stay steady.','{w}. Smooth it out on the next rep.']));
+ if(fast)return fill(varyCue('rep-fast',['{w}. Nice rep.','{w}, smooth.','{w}. Good pace.','{w}, clean.']));
+ return fill(varyCue('rep-clean',['{w}. Nice rep. Keep it steady.','{w}. Clean form, right on pace.','{w}. Smooth control, keep going.','That\'s {wl}. Keep that rhythm.','{w}. Strong rep, stay tall.']));
+}
 function ui(rep){$('avg').textContent=avgForm()?avgForm()+'%':'–';$('reps').textContent=st.reps;$('clean').textContent=st.clean;$('last').textContent=st.times.length?st.times[st.times.length-1].toFixed(1):'–';
- if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop');const msg=st.reps%10===0?st.reps+' reps! Strong work!':st.reps%5===0?st.reps+' reps! Keep pushing!':String(st.reps);speakCoach(msg,'high')}}
-function reset(cancelSpeech=true){if(cancelSpeech)stopSpeech();cd=0;cdN=0;pauseAt=0;st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();$('clock').textContent='0:00'}
+ if(rep){beep();const r=$('reps');r.classList.remove('pop');void r.offsetWidth;r.classList.add('pop');speakCoach(repSpeech(),'high','rep')}}
+function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'up',t0:0,min:180,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;shown={k:''};hint('');ui();$('clock').textContent='0:00'}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
- const avg=(st.times.reduce((a,b)=>a+b,0)/st.times.length).toFixed(1);
+ const avg=(st.times.reduce((a,b)=>a+b,0)/st.times.length).toFixed(1),w=repWord(st.reps),
+  msg=st.clean===st.reps?varyCue('save-clean',['Set saved. '+w+' reps, all clean. Great work.','Awesome set. '+w+' clean reps in the books.']):varyCue('save-done',['Set saved. '+w+' reps, '+st.clean+' clean. Nice effort.','Good work. That\'s '+w.toLowerCase()+' reps done, '+st.clean+' of them clean.']);
  sets.push({ex:EX[ex].n,reps:st.reps,clean:st.clean,kg:Math.max(0,+$('kg').value||0),avg,fm:avgForm()});
  try{localStorage.setItem('fc-sets',JSON.stringify(sets))}catch(e){}
- renderSets();stopSpeech();speakCoach('Workout complete. '+st.reps+' reps, '+st.clean+' clean.','high');reset(false);say('Set saved. Nice work!','ok');if(running)armCd()};
+ renderSets();speakCoach(msg,'high','save');reset(false);say('Set saved. Nice work!','ok');if(running)armCd()};
 function cardGrid(el,cur,pick){el.innerHTML='';Object.keys(EX).forEach(k=>{const b=document.createElement('button');
  b.innerHTML='<b>'+EX[k].n+'</b><small>'+EX[k].f+'</small>';b.className=k===cur?'on':'';if(cur)b.setAttribute('aria-pressed',k===cur);
  b.onclick=()=>pick(k);el.appendChild(b)})}
 function pills(){cardGrid($('pills'),ex,k=>{ex=k;reset();pills();guide();say(EX[k].n+' selected. Film from the side.','');if(running)armCd()})}
 function show(v){$('home').hidden=v!=='home';$('work').hidden=v!=='work';window.scrollTo(0,0)}
-function go(k){primeSpeech();if(k)ex=k;halt();reset();pills();guide();say(EX[ex].n+' selected. Film from the side.','');show('work')}
+function go(k){if(k)ex=k;halt();reset();pills();guide();say(EX[ex].n+' selected. Film from the side.','');show('work')}
 function guide(){const C=EX[ex];$('gt').textContent=C.n+': how to do it';
  $('gb').innerHTML=['Setup','The rep','Camera','Watch for'].map((h,n)=>'<h3>'+h+'</h3><p>'+C.i[n]+'</p>').join('')}
 
@@ -372,8 +450,8 @@ const getStream=async()=>{const base={width:{ideal:1280},height:{ideal:720},fram
 async function lockScreen(){try{if(navigator.wakeLock&&!wl&&(running||paused||stream)){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){wl=null}}
 function unlockScreen(){try{if(wl){const w=wl;wl=null;Promise.resolve(w.release()).catch(()=>{})}}catch(e){wl=null}}
 async function startCam(){
- primeSpeech(); // mobile browsers require speech synthesis to be primed from a user gesture
  halt(); // halt() stops every track of the old stream first, so mobile browsers don't report the camera as busy
+ primeSpeech(); // mobile browsers require speech synthesis to be primed from a user gesture
  const tok=camTok;
  if(!window.isSecureContext||!navigator.mediaDevices){say('Live camera needs a secure https link. Tap Record video instead, or host this file on Netlify Drop.','bad');return}
  try{await sleep(200);const s2=await getStream();
@@ -385,13 +463,13 @@ async function startCam(){
 function flipLabel(){$('flip').textContent='Flip camera ('+(facing==='user'?'front':'rear')+')'}
 $('cam').onclick=startCam;
 $('flip').onclick=()=>{stopSpeech();facing=facing==='user'?'environment':'user';flipLabel();if(stream){say('Switching camera…','');startCam()}else say((facing==='user'?'Front':'Rear')+' camera selected. Tap Live camera to start.','')};
-async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;primeSpeech();halt();
+async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;halt();primeSpeech();
  mirror=false;objUrl=URL.createObjectURL(f);vid.src=objUrl;vid.loop=true;vid.muted=true;
  try{await vid.play();say('Loading pose model…','');start()}catch(e){say('Could not play that video.','bad')}}
 $('file').onchange=fromFile;$('rec').onchange=fromFile;
 $('stop').onclick=()=>{halt();say('Stopped.','')};
 $('pause').onclick=()=>{if(!running&&!paused)return;stopSpeech();paused=!paused;if(paused){pauseAt=performance.now();running=false;$('pause').textContent='Resume';$('pause').setAttribute('aria-pressed','true');say('Workout paused. Tap Resume when you are ready.','')}else{const delta=performance.now()-pauseAt;if(st.start)st.start+=delta;if(st.t0)st.t0+=delta;if(cd)cd+=delta;pauseAt=0;lastT=-1;running=true;$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');say('Back to it.','ok');requestAnimationFrame(tick);lockScreen()}};
-$('reset').onclick=()=>{stopSpeech();reset(false);say('Workout reset.','');if(running)armCd()};
+$('reset').onclick=()=>{stopSpeech();lastCueAt.clear();reset(false);say('Workout reset.','');if(running)armCd()};
 const safe=f=>{try{f()}catch(e){showErr(e)}};
 safe(()=>{$('kg').oninput=()=>{if(+$('kg').value<0)$('kg').value=0}});
 safe(()=>document.querySelectorAll('.clr').forEach(b=>b.onclick=()=>{if(sets.length&&confirm('Clear all saved sets?')){sets=[];try{localStorage.removeItem('fc-sets')}catch(e){}renderSets()}}));
