@@ -84,6 +84,21 @@ p.hint{opacity:.75;font-size:14px}
 .big{width:100%;font-size:20px;padding:16px;margin:8px 0 4px;box-shadow:0 0 28px #ff2e88aa}
 h2{font-size:18px;margin:18px 0 6px;color:var(--yl)}
 .clr{margin-bottom:12px}
+.aibar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0;padding:7px;background:#ffffff12;border:1px solid #ffffff2e;border-radius:12px}
+.aibar .ai-title{font-size:12px;font-weight:800;color:var(--yl);margin-right:auto}
+.aibar button{font-size:13px;min-height:44px;padding:7px 10px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center}
+.aibar button[aria-pressed="true"]{box-shadow:0 0 0 2px #fff inset}
+.ai-badge{font-size:12px;font-weight:800;color:#8df8ff;padding:5px 8px;border-radius:999px;background:#16b8c322;border:1px solid #16b8c366;white-space:nowrap}
+.ai-form{font-size:12px;font-weight:800;color:#e9fff9;padding:5px 8px;border-radius:999px;background:#9dff3b1f;border:1px solid #9dff3b55;white-space:nowrap}
+.aisummary{margin:10px 0;border-radius:16px;padding:12px 14px;background:#ffffff14;border:3px solid #43f5d0;box-shadow:0 0 24px #43f5d055}
+.aisummary h3{margin:0 0 8px;font-size:16px;font-weight:900;color:#43f5d0}
+.aisummary .sumgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:8px 0}
+.aisummary .sumgrid div{background:#ffffff1a;border-radius:12px;padding:8px;text-align:center}
+.aisummary .sumgrid b{display:block;font-size:20px;font-weight:900;color:var(--yl)}
+.aisummary .sumgrid span{font-size:12px;opacity:.85}
+.aisummary .sumtip{font-weight:700;margin:8px 0}
+.aicoach{margin-top:6px;font-size:14px;font-weight:700;color:#cfffe9}
+@media(max-width:420px){.aibar{gap:5px}.aibar .ai-title{width:100%}.aibar button{flex:1}.ai-badge,.ai-form{flex-basis:100%;text-align:center}}
 </style></head><body>
 <div id="err" role="alert" hidden></div>
 <noscript><p style="padding:12px">Form Coach needs JavaScript enabled.</p></noscript>
@@ -108,9 +123,10 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 <div class="top"><button class="alt" id="homeb">← Home</button><h1>Form Coach</h1></div>
 <div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button><span class="voice-status" data-voice-status aria-live="polite">English • Female</span></div>
 <div class="pills" id="pills"></div>
+<div class="aibar" aria-label="AI smart coach"><span class="ai-title">AI Smart Coach</span><button type="button" id="autoex" aria-pressed="false">Auto-Detect Exercise: Off</button><span class="ai-badge" id="aiBadge" aria-live="polite">AI off · manual selection</span><span class="ai-form" id="aiq">Quality --</span></div>
 <div class="stage"><canvas id="cv" width="360" height="480"></canvas><div id="orient" class="orient" data-view="side" data-locked="false" data-checking="false" aria-live="polite">Auto · Side</div></div>
 <video id="vid" playsinline muted></video>
-<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side or front.</div><div id="vhint" hidden></div></div>
+<div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side or front.</div><div id="aicoach" class="aicoach" hidden></div><div id="vhint" hidden></div></div>
 <div class="ctl">
  <button id="cam">Live camera</button>
  <button class="alt" id="flip">Flip camera</button>
@@ -128,6 +144,7 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
  <div><b id="clock">0:00</b><span>Time</span></div>
  <div><b id="avg">–</b><span>Avg form</span></div>
 </div>
+<div id="aisum" class="aisummary" aria-live="polite" hidden></div>
 <div class="ctl">
  <label>Weight <input id="kg" type="number" min="0" step="0.5" value="10"> kg</label>
  <button id="save">Save set</button>
@@ -970,9 +987,123 @@ function onResults(r){
  if(on&&st.reps>0&&!tips.length&&repInProgress()&&now-lastHighAt>=CUE_GAP_MS&&depthNow>.35&&depthNow<.85)
   sayCue(varyCue('positive',['Looking solid, keep that rhythm.','Nice steady tempo, breathe through it.','Form is right on point. Keep it smooth.','Strong control, stay right there.']),'rep','positive');
  if(st.start)setText('clock',fmt((now-st.start)/1000));
+ aiFrame(L,now,on,tips);
 }
 const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function say(t,c){$('tip').textContent=t;$('form').className='form '+c}
+// ===== AI Smart Coach: on-device exercise classifier, per-rep Form Quality, set summary =====
+// Plain arithmetic on the landmarks MediaPipe already produced for the frame. It only READS the rep
+// state machine and adds one hook when a rep completes (aiOnRep) and one read at the end of
+// onResults (aiFrame). Rep thresholds, orientation, camera and voice gating are not modified.
+const AI_CONF=80,AI_HOLD_MS=1200,AI_EXS=['squat','pushup','deadlift'];
+const AI_LABEL={squat:'Squat',pushup:'Push-up',deadlift:'Deadlift',rest:'Rest/Standing'};
+let aiOn=false,aiProb=null,aiBest='rest',aiConf=0,aiCand='',aiCandAt=0,aiPrevK=0,aiPrevE=0,aiPrevT=0,aiVel=0,aiPending=null,aiReps=[];
+const aiClamp=v=>v<0?0:v>1?1:v;
+function aiAng(a,b,c){const ax=a.x-b.x,ay=a.y-b.y,cx=c.x-b.x,cy=c.y-b.y,d=Math.hypot(ax,ay)*Math.hypot(cx,cy);if(d<1e-6)return 180;return Math.acos(Math.max(-1,Math.min(1,(ax*cx+ay*cy)/d)))*180/Math.PI}
+// Normalized pose features. x is scaled by the frame aspect so distances are true proportions.
+// Front view foreshortens the sagittal (trunk/body) angles, so those features are neutralised there.
+function aiFeatures(L,A,front){
+ const v=p=>!!p&&(p.visibility==null?0:p.visibility)>=VIS;
+ const mid=(a,b)=>{const pa=L[a],pb=L[b],va=v(pa),vb=v(pb);if(va&&vb)return{x:(pa.x+pb.x)*A/2,y:(pa.y+pb.y)/2};if(va)return{x:pa.x*A,y:pa.y};if(vb)return{x:pb.x*A,y:pb.y};return null};
+ const sh=mid(11,12),hp=mid(23,24),kn=mid(25,26),an=mid(27,28),el=mid(13,14),wr=mid(15,16);
+ if(!sh||!hp||!kn||!an)return null;
+ const torso=Math.hypot(sh.x-hp.x,sh.y-hp.y);if(torso<.02)return null;
+ const trunkDeg=Math.atan2(Math.abs(sh.x-hp.x),Math.abs(sh.y-hp.y))*180/Math.PI;
+ const bodyDeg=Math.atan2(Math.abs(sh.x-an.x),Math.abs(sh.y-an.y))*180/Math.PI;
+ const kneeA=aiAng(hp,kn,an),elbowA=el&&wr?aiAng(sh,el,wr):170;
+ const hipH=(an.y-hp.y)/torso;   // hip height above the ankles, in torso lengths
+ return{kneeA,elbowA,
+  kneeBend:aiClamp((165-kneeA)/75),elbowBend:aiClamp((165-elbowA)/80),
+  hipLow:aiClamp((1.1-hipH)/.5),
+  trunkF:front?0:aiClamp((trunkDeg-15)/45),trunkHi:front?0:aiClamp((trunkDeg-30)/35),
+  bodyH:front?0:aiClamp((bodyDeg-40)/40),
+  upright:front?1-aiClamp((165-kneeA)/75):aiClamp(1-trunkDeg/25)};
+}
+// Hand-weighted linear scores for each class; softmax turns them into probabilities.
+function aiScore(f,mot){return{
+ squat:2.4*f.kneeBend+1.2*f.hipLow+.6*(1-f.trunkF)-2.5*f.bodyH-.8+.4*mot,
+ pushup:3.5*f.bodyH+.8*f.elbowBend-1.6+.3*mot,
+ deadlift:2.2*f.trunkHi+1.2*(1-f.kneeBend)+.6*f.hipLow-2.5*f.bodyH-1.2+.2*mot,
+ rest:3*f.upright+1.2*(1-f.kneeBend)+.6*(1-f.hipLow)-1.6-mot}}
+function aiSoftmax(s){const ks=['squat','pushup','deadlift','rest'];let mx=-1e9;for(const c of ks)if(s[c]>mx)mx=s[c];let z=0;const p={};for(const c of ks){p[c]=Math.exp(s[c]-mx);z+=p[c]}for(const c of ks)p[c]/=z;return p}
+function aiInit(){const b=$('autoex');if(!b)return;b.onclick=()=>{aiOn=!aiOn;b.setAttribute('aria-pressed',String(aiOn));b.textContent='Auto-Detect Exercise: '+(aiOn?'On':'Off');aiCand='';aiCandAt=0;aiProb=null;aiVel=0;aiPrevT=0;setText('aiBadge',aiOn?'AI: reading your pose…':'AI off · manual selection')}}
+// Called from reset(): a new set (or reset/exercise change) clears per-set AI state and panels.
+function aiResetSet(){aiReps=[];aiPending=null;aiCand='';aiCandAt=0;aiVel=0;aiPrevT=0;
+ const q=$('aiq');if(q)q.textContent='Quality --';
+ const c=$('aicoach');if(c){c.textContent='';c.hidden=true}
+ const s=$('aisum');if(s){s.textContent='';s.hidden=true}}
+// Switch exercise only from a clean idle state. pills() performs the same reset the manual pick does.
+function aiSwitch(k){aiCand='';ex=k;pills();guide();say('Auto-detect switched to '+EX[k].n+'. Film from the side or front.','');if(running)armCd()}
+// Called once per completed rep, before repReset(): per-rep Form Quality from depth, alignment
+// (the existing per-rep form average, which already covers Side and Front checks) and tempo.
+function aiOnRep(durMs){
+ const fi=st.forms.length?st.forms[st.forms.length-1]:form;
+ const depth=aiClamp(st.peakProgress/.9),align=aiClamp(fi/100);
+ const tempo=durMs<1200?.45:durMs<1800?.8:durMs<=4800?1:.85;
+ const q=Math.round(100*(.4*depth+.4*align+.2*tempo)),rushed=durMs<1200;
+ aiReps.push({q,depth,align,tempo,dur:durMs/1000,rushed});if(aiReps.length>200)aiReps.shift();
+ // one concise cue for the next rep; spoken mid-motion only, through sayCue's gates
+ let text='',id='';
+ if(rushed){id='ai-rush';text=varyCue(id,['Slow the lowering, control every rep.','Smooth and controlled, no bouncing.','Pause briefly at the bottom, then drive up.'])}
+ else if(align<.8){id='ai-align';text=varyCue(id,['Even out both sides, keep your weight balanced.','Level your shoulders and hips, one even line.'])}
+ else if(depth<.8){id='ai-depth';text=varyCue(id,['Aim a touch deeper on every rep.'])}
+ else if(q>=90){id='ai-praise';text=varyCue(id,['Excellent control, keep that exact tempo.','Textbook rep, hold that form.'])}
+ if(text)aiPending={text,id,at:performance.now()};
+ const qe=$('aiq');if(qe)qe.textContent='Rep '+st.reps+' quality '+q+'%';
+ const c=$('aicoach');if(c&&text){c.textContent='Coach: '+text;c.hidden=false}
+}
+// Per-frame: classify (only when Auto-Detect is on), gate and deliver the pending coaching cue.
+function aiFrame(L,now,on,tips){
+ const live=running&&!paused&&on;
+ if(aiPending&&(!live||now-aiPending.at>12000))aiPending=null;
+ if(aiPending&&live&&!tips.length&&repInProgress()&&depthNow>.35&&depthNow<.85&&sayCue(aiPending.text,'tip',aiPending.id))aiPending=null;
+ if(!aiOn)return;
+ const A=vid.videoHeight?vid.videoWidth/vid.videoHeight:1;
+ const f=aiFeatures(L,A,orient==='front');
+ if(!f){setText('aiBadge','AI: show your full body');aiCand='';return}
+ // joint-angle velocity (deg/s), smoothed; a stale sample resets it
+ if(aiPrevT&&now-aiPrevT<500){const raw=(Math.abs(f.kneeA-aiPrevK)+Math.abs(f.elbowA-aiPrevE))*1000/Math.max(1,now-aiPrevT);aiVel+=.3*(raw-aiVel)}else aiVel=0;
+ aiPrevK=f.kneeA;aiPrevE=f.elbowA;aiPrevT=now;
+ const p=aiSoftmax(aiScore(f,aiClamp(aiVel/150)));
+ const q={};for(const c in p)q[c]=aiProb?aiProb[c]+.35*(p[c]-aiProb[c]):p[c];aiProb=q;  // EMA smoothing
+ let best='rest';for(const c in q)if(q[c]>q[best])best=c;
+ aiBest=best;aiConf=Math.round(q[best]*100);
+ const supported=AI_EXS.includes(ex);
+ let note=supported?'':' · auto-switch covers Squat, Push-up, Deadlift';
+ if(best!=='rest'&&best!==ex&&st.reps>0)note=' · finish the set to switch';
+ setText('aiBadge','AI: '+AI_LABEL[best]+' '+aiConf+'%'+note);
+ // Switch rules: >= 80% sustained for AI_HOLD_MS, never during DESCENDING/ASCENDING/BOTTOM,
+ // never once reps have been counted in this set, and never away from curl/press.
+ const canSwitch=live&&supported&&!repInProgress()&&st.reps===0&&AI_EXS.includes(best)&&best!==ex;
+ const want=aiConf>=AI_CONF&&AI_EXS.includes(best)?best:'';
+ if(!canSwitch||!want){aiCand='';return}
+ if(want!==aiCand){aiCand=want;aiCandAt=now;return}
+ if(now-aiCandAt>=AI_HOLD_MS)aiSwitch(want);
+}
+// Per-set AI Set Summary card, shown on Stop press.
+function aiSummary(){
+ if(!st||!st.reps||!st.times.length)return;
+ const n=st.times.length,avgT=st.times.reduce((a,b)=>a+b,0)/n;
+ const sd=n>1?Math.sqrt(st.times.reduce((a,t)=>a+(t-avgT)*(t-avgT),0)/n):0;
+ const rs=aiReps.length?aiReps:[{q:avgForm(),depth:1,align:avgForm()/100,rushed:false}];
+ const mean=k=>rs.reduce((a,r)=>a+r[k],0)/rs.length;
+ const q=Math.round(mean('q')),cons=sd<.25?'Very consistent':sd<.5?'Consistent':'Variable';
+ const tempo=avgT<1.2?'Rushed':avgT<=4.8?'Controlled':'Slow';
+ const rushedN=rs.filter(r=>r.rushed).length;
+ let tip;
+ if(rushedN>=Math.ceil(rs.length/3))tip='Slow the lowering to about two seconds, and pause briefly at the bottom.';
+ else if(mean('align')<.85)tip='Check symmetry: keep both sides level and your weight centered.';
+ else if(mean('depth')<.85)tip='Go a touch deeper on each rep, aiming past the depth line.';
+ else tip='Your form held well, so add one more rep at the same steady tempo.';
+ const el=$('aisum');if(!el)return;el.textContent='';
+ const h=document.createElement('h3');h.textContent='AI Set Summary · '+EX[ex].n;el.appendChild(h);
+ const g=document.createElement('div');g.className='sumgrid';
+ [[String(st.reps),'Total reps'],[q+'%','Avg form score'],[cons,'Consistency'],[tempo+' · '+avgT.toFixed(1)+' s','Tempo / rep']].forEach(([v,l])=>{
+  const d=document.createElement('div'),b=document.createElement('b'),s=document.createElement('span');b.textContent=v;s.textContent=l;d.append(b,s);g.appendChild(d)});
+ el.appendChild(g);
+ const t=document.createElement('p');t.className='sumtip';t.textContent='Next set: '+tip;el.appendChild(t);
+ el.hidden=false;
+}
 function hold(t,c,l){const now=performance.now(),k=c+'|'+t; // a new message must persist ~1.2s before it replaces the shown one
  if(k!==want.k)want={k,at:now};
  if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);setLabel(l)}}
@@ -1116,7 +1247,7 @@ function trackRep(now,d,tips,C){
     const exc=st.peakProgress-(st.repStartProgress||0);
     if(sessionActive&&st.peakReached&&st.peakProgress>=PEAK_T&&dur>=MIN_REP_MS&&exc>=MIN_EXCURSION){
      st.reps++;if(!st.bad)st.clean++;
-     st.times.push(dur/1000);st.forms.push(st.fn?st.fs/st.fn:form);
+     st.times.push(dur/1000);st.forms.push(st.fn?st.fs/st.fn:form);aiOnRep(dur);
      repReset();st.needTop=true;
      ui(true);                                     // announce on this exact completion frame
     }else if(st.peakProgress>=PARTIAL_T&&st.peakProgress<PEAK_T){
@@ -1192,7 +1323,7 @@ function ui(rep){
   sayCue(repSpeech(),'rep','rep');   // silently dropped unless the workout is actively running
  }
 }
-function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;
+function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;aiResetSet();
  st={phase:'TOP',t0:0,shallowAt:0,hoverAt:0,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],depthEma:null,depthSmooth:0,depthAt:0,maxD:0,startProgress:0,repStartProgress:0,peakProgress:0,peakReached:false,needTop:true,armN:0,lastTopProgress:null,topProgressMin:null,anchorM:null,anchorAt:0,movedAt:0,lowSince:0};
  sm=null;gainReset();sideScale=0;form=100;fdir=1;lostAt=0;missAt=0;depthNow=0;orientRatio=null;orientShoulderRatio=null;orientMissN=0;sideK='';orientCand='';orientCandN=0;shown={k:''};want={k:''};hint('');
  ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
@@ -1261,7 +1392,7 @@ async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)
  mirror=false;objUrl=URL.createObjectURL(f);vid.src=objUrl;vid.loop=true;vid.muted=true;
  try{await vid.play();say('Loading pose model…','');start()}catch(e){say('Could not play that video.','bad')}}
 $('file').onchange=fromFile;$('rec').onchange=fromFile;
-$('stop').onclick=()=>{halt();say('Stopped.','')};
+$('stop').onclick=()=>{aiSummary();halt();say('Stopped.','')};
 $('pause').onclick=()=>{if(!running&&!paused)return;stopSpeech();paused=!paused;
  if(paused){pauseAt=performance.now();running=false;cd=0;cdN=0;if(st){repReset();st.hist.length=0;st.depthEma=null}
   $('pause').textContent='Resume';$('pause').setAttribute('aria-pressed','true');say('Workout paused. Tap Resume when you are ready.','')}
@@ -1278,7 +1409,7 @@ safe(()=>document.querySelectorAll('.clr').forEach(b=>b.onclick=()=>{if(sets.len
 safe(()=>{$('homeb').onclick=()=>{halt();reset();say('Pick an exercise and film yourself from the side or front.','');show('home')};$('startw').onclick=()=>go()});
 safe(()=>cardGrid($('hgrid'),null,go));
 safe(()=>{flipLabel();const onViewport=()=>{measureStage();lastT=-1;poseAt=0};window.addEventListener('resize',onViewport);window.addEventListener('orientationchange',onViewport);vid.addEventListener('resize',onViewport);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&stream&&(running||paused))lockScreen()})});
-safe(()=>{reset();pills();guide();renderSets()});
+safe(()=>{reset();pills();guide();renderSets();aiInit()});
 loadPose().catch(()=>showMsg('The pose-tracking library could not load (offline or blocked). The app still works, but camera tracking needs an internet connection.','pose'));
 }catch(e){showErr(e)}}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
