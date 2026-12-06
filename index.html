@@ -151,13 +151,13 @@ function loadPose(){if(typeof Pose!=='undefined')return Promise.resolve();
   sc.onerror=()=>fail('blocked');document.head.appendChild(sc)}))}
 const over=t=>v=>Math.max(0,v-t),under=t=>v=>Math.max(0,t-v);
 const VIS=.25,GRACE=1000;   // 0.25 landmark-visibility threshold, 1000 ms out-of-frame grace window
-const MIN_REP_MS=650;       // a rep must last at least this long (>=600ms minimum; start -> depth -> back)
-const LOCKOUT_ARM_MS=8000;  // a rep may only start within this window of a confirmed lockout pose
-const REST_D=.18;           // depth fraction treated as the start/lockout position
-const START_D=.30;          // depth fraction that arms the descent (meaningful range of motion)
-const RET_D=.55;            // hysteresis: depth fraction on the way back up
-const SHALLOW_D=.72;        // went most of the way down but short of depth -> coaching hint
-const DEPTH_D=.85;          // normalized depth (0=start, 1=full) a rep must reach to count
+const MIN_REP_MS=450;       // a rep must last at least this long (single-frame spikes can never count)
+const DEPTH_T=.68;          // rep progress (0=ready/top, 1=full depth) that flips TOP -> BOTTOM
+const RET_T=.32;            // rep progress that flips BOTTOM -> TOP and completes the rep (+1)
+const ARM_T=.20;            // progress that marks "movement has begun" (starts the rep clock)
+const PARTIAL_T=.40;        // a descent reaching this (but short of DEPTH_T) earns the depth hint
+const READY_HOLD_MS=400;    // hold near-upright/extended this long to (re)learn the ready baseline
+const NEAR_TOP_T=.18;       // progress below this counts as "back at the ready/top position"
 // Bilateral shoulder/hip breadth is normalized by torso length, so these ratios are
 // independent of camera distance and phone height. The lower Front cut deliberately accepts
 // a clean 3/4 view; the wider dead band keeps profile views from flickering into Front.
@@ -181,7 +181,7 @@ const EX={
  curl:{n:'Bicep curl',f:'Biceps',m:'elbow',lo:30,restA:165,botA:80,lab:['elbow','arm','torso'],req:[1,2,3],opt:[4],
   chk:[['arm',over(20),'Pin your elbow to your side',[1,2]],['torso',over(15),'No swinging, stand tall',[1,4]]],
   i:['Stand tall, dumbbells at your sides, elbows tucked in.','Curl until your elbow bends past 60°, squeeze, then lower slowly.','Side or front view (auto-detected) at chest height, working arm facing the lens.','Elbow pinned to your side, no swinging with your back.']},
- press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',inv:1,lo:60,restA:165,botA:68,lab:['elbow','torso'],req:[1,2,3],opt:[4],
+ press:{n:'Shoulder press',f:'Shoulders, triceps',m:'elbow',lo:60,restA:165,botA:68,lab:['elbow','torso'],req:[1,2,3],opt:[4],
   chk:[['back',over(12),'Ribs down, do not lean back',[1,4]]],
   i:['Stand tall, dumbbells at shoulder height, core tight.','Press overhead until your arms are straight, then lower back to your shoulders.','Side or front view (auto-detected) at chest height, full body in frame.','Ribs down, no leaning back, elbows stacked under the weights.']}
 };
@@ -195,7 +195,12 @@ let poseAt=0,uiM={},boxW=360,boxH=0,popT=0;
 // orientRatio is a short EMA of scale-normalized bilateral breadth. A candidate must survive
 // both a time and frame hold, and cannot replace the active view until the rep state is idle.
 let orient='side',orientCand='',orientCandAt=0,orientCandN=0,orientChangedAt=0,orientRatio=null,orientShoulderRatio=null;
-let frontBase=null,frontBaseN=0,frontDepthEma=null,frontPrev=null,sideK='';
+let frontBase=null,frontBaseN=0,frontPrev=null,sideK='';
+// Ready/top baseline calibration. Each view learns the user's own ready pose (held ~400 ms)
+// instead of trusting a single frame, then only re-centres gently when the user is back at top.
+let frontHoldAt=0,depthNow=0;
+// Side-view ready baseline override (learned from the user's own held ready pose, not a table).
+let sideRest=null,sideHoldAt=0,sidePrevA=null;
 
 // Speech is entirely browser-native. Voices often arrive asynchronously (especially on Android),
 // so refresh the matching voice both at boot and whenever the browser announces new voices.
@@ -391,9 +396,47 @@ function orientationGeometry(L,S,k){
 }
 const orientationCandidate=(ratio,sh)=>ratio>=ORIENT_FRONT_RATIO||(sh!=null&&sh>=ORIENT_FRONT_3Q_SHOULDER&&ratio>=ORIENT_FRONT_3Q_RATIO)?'front':
  ratio<=ORIENT_SIDE_RATIO&&(sh==null||sh<=.34)?'side':'';
-const repInProgress=phase=>phase==='GOING_DOWN'||phase==='AT_DEPTH'||phase==='COMING_UP';
-const frontTravel=(kind,dHip,dSh,dWr)=>kind==='squat'?dHip/.78:kind==='deadlift'?.62*(dHip/.55)+.38*(dSh/.78):
- kind==='pushup'?.78*(dSh/.58)+.22*(dHip/.40):kind==='curl'?dWr/.72:kind==='press'?dWr/1.08:0;
+// A rep is "active" from the moment real movement starts at the top until it is back at the top.
+// Orientation changes and side switches are never allowed to happen underneath an active rep.
+const repInProgress=()=>Boolean(st&&(st.phase==='BOTTOM'||(st.phase==='TOP'&&st.t0>0)));
+// ---- Side-view ready/top baseline ----
+// Learns the user's real ready pose instead of trusting the nominal table angle. The gate is
+// deliberately computed from the RAW joint angle only (never from the progress value that the
+// baseline itself defines, which would be circular and could dead-lock the counter):
+//   * acquisition  once per view: any steady pose held ~400 ms in the extended half of the
+//                  movement range becomes the baseline. A slightly bent or off-axis start is
+//                  therefore fine, while a momentarily paused deep rep is rejected.
+//   * maintenance  while the machine is idle at the top and the angle is steady near the
+//                  baseline, drift it gently so slow posture/camera drift is absorbed without
+//                  a descending rep ever dragging the baseline down with it.
+function sideCalibrate(now,M,C){
+ const a=C.m!=null?M[C.m]:null;
+ if(a==null||!isFinite(a))return;
+ const span=Math.abs(C.restA-C.botA)||1,extended=C.botA+span*.45;
+ const steady=sidePrevA==null||Math.abs(a-sidePrevA)<=2.5;
+ sidePrevA=a;
+ if(!steady){sideHoldAt=0;return}
+ if(sideRest==null){
+  if(a<extended){sideHoldAt=0;return}             // too deep to be a ready pose
+  sideHoldAt=sideHoldAt||now;
+  if(now-sideHoldAt>=READY_HOLD_MS)sideRest=a;     // adopt the user's own ready pose
+ }else{
+  const near=Math.abs(a-sideRest)<=Math.max(8,span*.18);
+  const idleAtTop=st.phase==='TOP'&&!st.t0;
+  if(!near||!idleAtTop){sideHoldAt=0;return}
+  sideHoldAt=sideHoldAt||now;
+  if(now-sideHoldAt>=READY_HOLD_MS)sideRest+=(a-sideRest)*.12;
+ }
+ if(sideRest!=null)sideRest=Math.max(C.botA+14,Math.min(180,sideRest));
+}
+// Front-view progress: vertical displacement (already divided by the current torso length, so it
+// is scale-free) -> 0..1. The divisors are the travel of a clean but *not* maximal rep as a
+// fraction of torso length, measured from the learned ready baseline. They are deliberately a
+// little generous so a slightly shallow or angled mobile-camera rep still crosses the practical
+// depth threshold instead of stalling short. The old values demanded near-maximal travel, which
+// was the main reason Front-view reps never registered.
+const frontTravel=(kind,dHip,dSh,dWr)=>kind==='squat'?dHip/.46:kind==='deadlift'?dHip/.34:
+ kind==='pushup'?dSh/.36:kind==='curl'?dWr/.50:dWr/.52;
 function line(a,b,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
 function dot(p,r){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill()}
 function txt(t,x,y,c,fs,w){ctx.font='700 '+fs+'px system-ui';if(w)ctx.lineWidth=w;const d=ctx.textAlign;ctx.textAlign='left';if(w)ctx.strokeText(t,x,y);ctx.fillStyle=c;ctx.fillText(t,x,y);ctx.textAlign=d;return ctx.measureText(t).width}
@@ -420,6 +463,21 @@ function drawSkeleton(W,H,C,okJ,bad,checked){if(!sm)return;
  sm.p.forEach((p,i)=>{if(visJ(i)){ctx.save();if(!okJ(i))ctx.globalAlpha=.45;dot(p,lw*1.2);ctx.restore()}})}
 function drawRepHud(W){ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);
  ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('warn')===0?'#ffbd3f':'#43f5d0';ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215)}
+// Small live readout of the rep machine: current state, the smoothed progress feeding the
+// counter, and the two threshold crossings (68% to go down / 32% to complete). Kept compact and
+// top-right so it never collides with the skeleton or the depth gauge.
+function drawRepState(W,H){
+ const fs=Math.max(9,W*.028),x=W-6,y=fs*1.25,pad=fs*.42;
+ const down=st.phase==='BOTTOM',lab=down?'DEPTH REACHED':st.t0?'IN REP':'READY';
+ const prog=Math.round((st.depthSmooth||0)*100)+'%';
+ ctx.save();ctx.textAlign='right';ctx.font='800 '+fs+'px system-ui';
+ const w=Math.max(ctx.measureText(lab).width,ctx.measureText(prog).width)+pad*2;
+ ctx.fillStyle='rgba(23,11,52,.78)';ctx.fillRect(x-w,y-fs, w,fs*2.9);
+ ctx.fillStyle=down?'#9dff3b':st.t0?'#ffe400':'#ffffffb8';ctx.fillText(lab,x-pad,y);
+ ctx.font='900 '+(fs*1.25)+'px system-ui';ctx.fillStyle=down?'#9dff3b':'#43f5d0';
+ ctx.fillText(prog,x-pad,y+fs*1.9);
+ ctx.restore();
+}
 function drawFrontReadout(W,H,C,d,bad,checked){
  const fs=Math.max(10,W*.029),pct=Math.round(clamp01(d)*100),rows=ex==='squat'?[['Depth',pct+'%','depth'],['Knees','','knee'],['Hips / torso','','torso']]:
   ex==='deadlift'?[['Depth',pct+'%','depth'],['Knees','','knee'],['Hips / torso','','torso']]:
@@ -468,7 +526,7 @@ function onResults(r){
  const P=S[k].map((li,i)=>({x:(mirror?1-L[li].x:L[li].x)*W,y:L[li].y*H,v:okJ(i)}));
  if(!sm||sm.k!==k){
   // A genuine side switch mid-rep would jump the angles: abandon the partial rep rather than count it.
-  if(sm&&st&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH'||st.phase==='COMING_UP')){st.phase='IDLE';st.maxD=0;st.depthHit=false;st.hist.length=0;st.restAt=performance.now()}
+  if(sm&&st&&repInProgress()){st.phase='TOP';st.t0=0;st.maxD=0;st.hist.length=0}
   sm={k,p:P.map(q=>({x:q.x,y:q.y}))};
  }
  sm.p=sm.p.map((q,i)=>P[i].v?{x:q.x+.5*(P[i].x-q.x),y:q.y+.5*(P[i].y-q.y)}:q);
@@ -477,7 +535,7 @@ function onResults(r){
  if(miss.length){
   missAt=missAt||now;
   if(now-missAt>=GRACE){
-   st.phase='IDLE';st.maxD=0;st.depthHit=false;st.hist.length=0;st.restAt=performance.now();
+   st.phase='TOP';st.t0=0;st.maxD=0;st.hist.length=0;
    drawSkeleton(W,H,C,okJ,new Set(),new Set());
    drawRepHud(W);
    drawOv(W,H,['Adjust camera to keep '+miss.map(i=>NM[i]).join(', ')+' in view']);
@@ -508,18 +566,24 @@ function onResults(r){
   orientRatio=orientRatio==null?og.ratio:orientRatio+ORIENT_SMOOTH*(og.ratio-orientRatio);
   orientShoulderRatio=og.shoulderRatio==null?null:(orientShoulderRatio==null?og.shoulderRatio:orientShoulderRatio+ORIENT_SMOOTH*(og.shoulderRatio-orientShoulderRatio));
   const cand=orientationCandidate(orientRatio,orientShoulderRatio);
-  const repActive=st&&repInProgress(st.phase);
+  const repActive=repInProgress();
   if(!cand||cand===orient){orientCand='';orientCandN=0}
   else{
    if(cand!==orientCand){orientCand=cand;orientCandAt=now;orientCandN=1}else orientCandN++;
    // Never change the depth/form signal underneath a rep. The candidate keeps ageing and is
    // applied on the first idle frame after lockout, so a turn of the phone cannot reset it.
    if(!repActive&&orientCandN>=ORIENT_MIN_FRAMES&&now-orientCandAt>=ORIENT_CONFIRM_MS&&now-orientChangedAt>=ORIENT_MIN_DWELL_MS){
-    orient=cand;orientChangedAt=now;orientCand='';orientCandN=0;frontBase=null;frontBaseN=0;frontDepthEma=null;frontPrev=null;sa={};
+    orient=cand;orientChangedAt=now;orientCand='';orientCandN=0;frontBase=null;frontBaseN=0;frontPrev=null;frontHoldAt=0;frontReady=false;sideRest=null;sideHoldAt=0;sidePrevA=null;sa={};
    }
   }
  }else{orientCand='';orientCandN=0}
- const repActive=st&&repInProgress(st.phase);
+ const repActive=repInProgress();
+ // ---- Side-view ready/top baseline calibration ----
+ // The exercise tables carry a nominal rest angle, but a real user's "top" rarely matches it
+ // (a soft knee, a slight forward lean, a phone that is not perfectly side-on). Rather than
+ // demanding the nominal angle — which is what left reps stuck mid-descent — learn the user's
+ // own ready pose once they hold it ~400 ms, then drift it gently at the top of each rep.
+ if(orient==='side')sideCalibrate(now,M,C);
  setOrientUI(orient,repActive,Boolean(orientCand&&orientCand!==orient));
  if(orientCand&&orientCand!==orient&&now-orientCandAt>=180){
   const oh='Hold steady — checking '+(orientCand==='front'?'front':'side')+' view…';
@@ -541,30 +605,48 @@ function onResults(r){
   if(hipY!=null&&shY!=null){
    const sample={hipY,shY,wrY:wrY==null?shY:wrY,hipX:hipX==null?shX:hipX,shX:shX==null?hipX:shX,scale:torsoNow,
     shoulderWidth:bothSh?Math.abs(L[11].x-L[12].x):0,hipWidth:bothHip?Math.abs(L[23].x-L[24].x):0};
-   const atStart=cd||!st||st.phase==='IDLE'||st.phase==='REP_COMPLETE';
-   const stable=frontPrev&&Math.abs(sample.hipY-frontPrev.hipY)<=torsoNow*.006&&Math.abs(sample.shY-frontPrev.shY)<=torsoNow*.006&&
-    Math.abs(sample.wrY-frontPrev.wrY)<=torsoNow*.006&&Math.abs(sample.shX-frontPrev.shX)<=torsoNow*.006;
+   const atTop=!repInProgress();
+   // Loosened stability gate: a hand-held phone is never perfectly still, so "steady" only
+   // means "not actually moving through the rep" (~1.2% of torso length per sample).
+   const stable=frontPrev&&Math.abs(sample.hipY-frontPrev.hipY)<=torsoNow*.012&&Math.abs(sample.shY-frontPrev.shY)<=torsoNow*.012&&
+    Math.abs(sample.wrY-frontPrev.wrY)<=torsoNow*.012&&Math.abs(sample.shX-frontPrev.shX)<=torsoNow*.012;
    frontPrev=sample;
-   if(!frontBase){frontBase=sample;frontBaseN=0;frontDepthEma=null}
-   else{
-    // Adapt only after several motionless, near-lockout samples. Updating from the first
-    // descending frame would let the baseline chase the rep and erase genuine depth.
-    if(atStart&&stable&&(frontDepthEma==null||frontDepthEma<=.04))frontBaseN++;else frontBaseN=0;
-    if(frontBaseN>=4){
-     const rate=cd?.22:.10;
-     frontBase={hipY:frontBase.hipY+rate*(hipY-frontBase.hipY),shY:frontBase.shY+rate*(shY-frontBase.shY),
-      wrY:frontBase.wrY+rate*(sample.wrY-frontBase.wrY),hipX:frontBase.hipX+rate*(sample.hipX-frontBase.hipX),
-      shX:frontBase.shX+rate*(sample.shX-frontBase.shX),scale:frontBase.scale+rate*(torsoNow-frontBase.scale),
-      shoulderWidth:frontBase.shoulderWidth+rate*(sample.shoulderWidth-frontBase.shoulderWidth),hipWidth:frontBase.hipWidth+rate*(sample.hipWidth-frontBase.hipWidth)};
-    }
+   // Near the ready/top pose? Before any baseline exists every sample counts as "top", so the
+   // very first usable pose can seed the baseline instead of the app waiting for a perfect one.
+   const nearTop=frontBaseN<2||Math.abs(sample.hipY-frontBase.hipY)<=Math.max(2,frontBase.scale*.10);
+   const steadyTop=Boolean(atTop&&stable&&nearTop);
+   // A hold timer (not just a frame count) makes calibration time-based and frame-rate agnostic.
+   if(steadyTop){if(!frontHoldAt)frontHoldAt=now;frontBaseN++}
+   else{frontHoldAt=0;frontBaseN=0}
+   const ready=Boolean(steadyTop&&frontHoldAt&&now-frontHoldAt>=READY_HOLD_MS);
+   if(!frontBase){
+    // Seed immediately so a depth reference always exists, then let the ready-hold refine it.
+    frontBase=sample;frontBaseN=0;frontHoldAt=now;frontReady=false;
+   }else if(steadyTop){
+    // Adapt only while genuinely back at the top and motionless. Updating from a descending
+    // frame would let the baseline chase the rep and erase genuine depth. Once the ready pose
+    // has been held ~400 ms the baseline is "ready" and only drifts gently (slow camera-
+    // distance drift is absorbed, not jumped); before that it catches up quickly so a bent or
+    // awkward first frame is corrected within a few frames instead of ruining the whole set.
+    if(ready)frontReady=true;
+    const rate=frontReady?(cd?.30:.12):.55;
+    frontBase={hipY:frontBase.hipY+rate*(sample.hipY-frontBase.hipY),shY:frontBase.shY+rate*(sample.shY-frontBase.shY),
+     wrY:frontBase.wrY+rate*(sample.wrY-frontBase.wrY),hipX:frontBase.hipX+rate*(sample.hipX-frontBase.hipX),
+     shX:frontBase.shX+rate*(sample.shX-frontBase.shX),scale:frontBase.scale+rate*(torsoNow-frontBase.scale),
+     shoulderWidth:frontBase.shoulderWidth+rate*(sample.shoulderWidth-frontBase.shoulderWidth),hipWidth:frontBase.hipWidth+rate*(sample.hipWidth-frontBase.hipWidth)};
    }
-   const fb=frontBase,sc0=fb.scale||torsoNow;
+   const fb=frontBase,sc0=Math.max(fb.scale||torsoNow,torsoNow*.75);
    const dHip=(hipY-fb.hipY)/sc0,dSh=(shY-fb.shY)/sc0,dWr=(fb.wrY-wrY)/sc0;
-   const raw=Math.max(-.5,Math.min(1.5,frontTravel(ex,dHip,dSh,dWr)));
-   frontDepthEma=frontDepthEma==null?raw:frontDepthEma+.42*(raw-frontDepthEma);
-   frontDepth=Math.max(-.5,Math.min(1.5,frontDepthEma));
+   // No extra EMA here: smoothDepth() downstream is the single smoother for both views, so the
+   // Front signal is not attenuated twice (which used to shave real peaks below the threshold).
+   frontDepth=Math.max(-.5,Math.min(1.5,frontTravel(ex,dHip,dSh,dWr)));
   }
  }
+ // ---- the single normalized rep-progress value for this frame ----
+ // Computed once, then used by the readout panel, the gauge and the rep machine, so all three
+ // always describe the same instant (and the same number the counter is acting on).
+ const mv=M[C.m];
+ depthNow=smoothDepth(frontDepth!=null?frontDepth:depthFrac(mv,C));
  // form checks are only judged while the key joints for that check are actually tracked
  const checkOn=(jts)=>!jts||jts.every(okJ),badT=new Set(),checked=[],tips=[];
  let sc=0,chkN=0;
@@ -572,7 +654,9 @@ function onResults(r){
   // Front form uses only mechanics that are actually visible head-on. Sagittal angles are
   // foreshortened here, so symmetry, knee tracking, torso sway and body squareness replace
   // the Side Mode angle checks instead of being allowed to fail a good front-view rep.
-  if(frontDepth>.25){
+  // Judge form once the rep is clearly under way. The gate is deliberately well below DEPTH_T so
+  // a slightly shallow real rep is still coached rather than silently skipped.
+  if(frontDepth>=PARTIAL_T*.5){
    const fsc=torsoNow>=ORIENT_MIN_TORSO?torsoNow:(frontBase?frontBase.scale:0);
    const addF=(key,bad,tip)=>{chkN++;sc+=bad?0:1;if(bad){badT.add(key);tips.push(tip)}checked.push(key)};
    const fb=frontBase||{};
@@ -625,7 +709,7 @@ function onResults(r){
  const fs=Math.max(12,W*.034),checkedSet=new Set(checked);
  drawSkeleton(W,H,C,okJ,badT,checkedSet);
  if(frontDepth!=null){
-  drawFrontReadout(W,H,C,frontDepth,badT,checkedSet);
+  drawFrontReadout(W,H,C,depthNow,badT,checkedSet);
  }else{
   const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s},
    labJ={head:[0,1,4],torso:[1,4],hip:[1,4,5],knee:[4,5,6],shin:[5,6],elbow:[1,2,3],body:[1,4,6],arm:[1,2]},
@@ -634,33 +718,42 @@ function onResults(r){
    txt(TXT[key].replace('{}',Math.round(M[key])),Math.max(4,Math.min(W*.45,pos.x-W*.25)),pos.y+(i%2?fs:-fs*.4),colOf(key),fs)});
  }
  // range bar (drawn with the same primitives, no per-frame font strings beyond the two labels)
- const mv=C.inv?180-M[C.m]:M[C.m];
- // Normalized rep depth (0=start/lockout, 1=full depth): side-plane joint-angle fraction in
- // Side view, vertical-travel fraction in Front view. One state machine consumes either.
- const depthNow=frontDepth!=null?frontDepth:depthFrac(mv,C);
- const pp=frontDepth!=null?Math.max(0,Math.min(1,frontDepth)):pOf(M[C.m],C),bx=W-W*.07,by=H*.2,bh=H*.45;
- ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
- ctx.fillStyle=badT.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-pp),W*.035,bh*pp);
- ctx.font=(fs*.8)+'px system-ui';ctx.fillStyle='#fff';
- if(frontDepth!=null){ctx.fillText('0%',bx-4,by-6);ctx.fillText('100%',bx-fs*1.2,by+bh+fs)}
- else{ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs)}
- const gaugeY=by+bh*(1-pp);ctx.fillRect(bx-W*.012,gaugeY-2,W*.06,4);
- txt(frontDepth!=null?Math.round(pp*100)+'%':Math.round(M[C.m])+'°',bx-W*.13,Math.max(fs,gaugeY-fs*.35),'#fff',fs*.85);
- // big rep counter
- drawRepHud(W);
- drawOv(W,H);
- // reps (held until the 5-second prep countdown has finished)
- if(cd&&now>=cd){cd=0;st.start=0;st.phase='IDLE';st.restAt=now;st.hist.length=0;beep(1320);
+ // Countdown first, so the rep machine and the gauge always agree on the same frame.
+ if(cd&&now>=cd){cd=0;st.start=0;st.phase='TOP';st.t0=0;st.hist.length=0;beep(1320);
   speakCoach(varyCue('go',['Let\'s go. Nice and smooth.','Here we go, steady pace.','Begin when ready. Stay controlled.']),'high','go')}
- const on=!cd;
+ // Run the rep machine on the exact value drawn below.
  trackRep(now,depthNow,tips,C);
+ const pp=depthNow,bx=W-W*.07,by=H*.2,bh=H*.45;
+ ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
+ ctx.fillStyle=st.phase==='BOTTOM'?'#9dff3b':badT.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-pp),W*.035,bh*pp);
+ // Threshold ticks make the two crossings visible: DEPTH_T (flip to BOTTOM) and RET_T (rep done).
+ ctx.fillStyle='#ffffffcc';ctx.fillRect(bx-W*.01,by+bh*(1-DEPTH_T)-1,W*.055,2);
+ ctx.fillStyle='#ffe400aa';ctx.fillRect(bx-W*.01,by+bh*(1-RET_T)-1,W*.055,2);
+ ctx.font=(fs*.8)+'px system-ui';ctx.fillStyle='#fff';
+ ctx.fillText('0%',bx-4,by-6);ctx.fillText('100%',bx-fs*1.2,by+bh+fs);
+ const gaugeY=by+bh*(1-pp);ctx.fillRect(bx-W*.012,gaugeY-2,W*.06,4);
+ txt(Math.round(pp*100)+'%',bx-W*.13,Math.max(fs,gaugeY-fs*.35),'#fff',fs*.85);
+ // brief "go a little deeper" flash after a short partial rep (fades over ~1.4 s)
+ if(st.shallowAt&&now-st.shallowAt<1400&&!cd){
+  const a=1-(now-st.shallowAt)/1400,hs=Math.max(10,W*.032);
+  ctx.save();ctx.globalAlpha=Math.max(0,a);ctx.textAlign='center';ctx.font='900 '+hs+'px system-ui';
+  ctx.lineWidth=hs*.3;ctx.strokeStyle='#170b34';ctx.fillStyle='#ffbd3f';
+  const t='GO A LITTLE DEEPER';
+  ctx.strokeText(t,W/2,H*.86);ctx.fillText(t,W/2,H*.86);ctx.restore();
+ }
+ // big rep counter + live state, so the rep machine is never a black box
+ drawRepHud(W);
+ drawRepState(W,H);
+ drawOv(W,H);
+ // reps only start being timed once the 5-second prep countdown has finished
+ const on=!cd;
  if(on&&!st.start)st.start=now;
  const pct=Math.round(form);
  setText('fp',pct+'%');setMeter(pct+'%');
  hold(tips.length?tips.join(' · '):'Looks great, keep going!',tips.length?'warn':'ok',tips.length?'Fix your form':'Form on point');
- if(on&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH')){st.fs+=form;st.fn++}
+ if(on&&repInProgress()){st.fs+=form;st.fn++}
  // a positive cue only during a genuine mid-rep, and spoken form tips only while moving (see trackRep)
- if(on&&st.reps>0&&!tips.length&&(st.phase==='GOING_DOWN'||st.phase==='COMING_UP')&&now-lastHighAt>=CUE_GAP_MS&&depthNow>.3&&depthNow<.9)
+ if(on&&st.reps>0&&!tips.length&&repInProgress()&&now-lastHighAt>=CUE_GAP_MS&&depthNow>.35&&depthNow<.85)
   sayCue(varyCue('positive',['Looking solid, keep that rhythm.','Nice steady tempo, breathe through it.','Form is right on point. Keep it smooth.','Strong control, stay right there.']),'rep','positive');
  if(st.start)setText('clock',fmt((now-st.start)/1000));
 }
@@ -669,62 +762,86 @@ function say(t,c){$('tip').textContent=t;$('form').className='form '+c}
 function hold(t,c,l){const now=performance.now(),k=c+'|'+t; // a new message must persist ~1.2s before it replaces the shown one
  if(k!==want.k)want={k,at:now};
  if(k!==shown.k&&(!shown.k||shown.k==='lost'||shown.k==='vis'||now-want.at>=1200)){shown={k};say(t,c);setLabel(l)}}
-// ---- per-rep state machine: IDLE -> GOING_DOWN -> AT_DEPTH -> COMING_UP -> REP_COMPLETE -> IDLE ----
-// Depth is a normalized progress fraction: 0 = start/lockout, 1 = full depth. In Side view it
-// comes from the tracked joint angle (restA -> botA, see depthFrac); in Front view from
-// vertical hip/shoulder/wrist travel (frontDepth in onResults). Both feed this one state
-// machine, so the hysteresis and timing rules are identical in either orientation.
-// Hysteresis bands: arm the descent at START_D, require peak excursion >= DEPTH_D, leave
-// depth at RET_D on the way back up, and only complete at REST_D near lockout. Together with
-// the median filter, MIN_REP_MS (>=600ms) and the lockout-arm window, midpoint wiggles,
-// single-frame spikes and partial bounces can never count, while genuine near-full reps do.
-// A rep is counted — and announced — at the exact frame lockout is regained after valid depth.
-const depthFrac=(m,C)=>Math.max(-.5,Math.min(1.5,(C.restA-m)/(C.restA-C.botA)));
-// Gauge fill for the on-screen range bar (unchanged mapping).
-const pOf=(m,C)=>Math.max(0,Math.min(1,((C.inv?180-m:m)-C.lo)/(180-C.lo)));
-function trackRep(now,d,tips,C){
+// ---- per-rep state machine: TOP -> BOTTOM -> TOP = +1 rep ------------------------------
+// `d` is the normalized rep progress shown by the on-screen gauge: 0 = ready/top (upright or
+// extended), 1 = full depth. Side view derives it from the tracked joint angle fraction, Front
+// view from scale-normalized vertical travel, so this one machine behaves identically in both.
+// Rules:
+//   TOP    -> BOTTOM  when smoothed progress >= DEPTH_T (.68)
+//   BOTTOM -> TOP +1  when smoothed progress <= RET_T   (.32)  [wide hysteresis gap]
+// A rep is timed from the first real movement (progress crossing ARM_T) to the return to top;
+// it only counts if that lasted >= MIN_REP_MS, so single-frame spikes never score. A partial
+// descent that comes back up without reaching DEPTH_T simply resets to TOP (and may earn a
+// "go a little deeper" hint) instead of locking the machine out of the next rep.
+// Side-view progress: 0 at the (calibrated) ready/top angle, 1 at full working depth. The
+// working span is slightly compressed (RANGE_GAIN) so a real-world rep that stops a little
+// short of the textbook angle still reaches the counting threshold instead of stalling.
+const RANGE_GAIN=.85;
+const sideRestAngle=C=>sideRest==null?C.restA:sideRest;
+const depthFrac=(m,C)=>{const r=sideRestAngle(C),span=(r-C.botA)*RANGE_GAIN;
+ if(!span||Math.abs(span)<1)return 0;
+ return Math.max(-.5,Math.min(1.5,(r-m)/span))};
+// Smoothing: a 3-sample median kills single/double-frame spikes (a one-frame 0->1 jump never
+// survives), then an asymmetric EMA removes the remaining landmark jitter. Rising motion (into
+// depth) is followed almost immediately so the real peak excursion is never shaved below the
+// counting threshold; the return toward the top is smoothed more, which is where landmark jitter
+// would otherwise cause a premature completion. This smoothed value is computed once per frame
+// and used by BOTH the on-screen gauge and the state machine, so the bar the user watches is
+// exactly what counts the rep.
+const SMOOTH_N=3,SMOOTH_UP=.92,SMOOTH_DOWN=.6;
+function smoothDepth(d){
+ if(typeof d!=='number'||!isFinite(d))d=st.depthEma||0;
  const hist=st.hist;
- hist.push(d);if(hist.length>7)hist.shift();
- // Median-filtered depth drives every transition, so a one-frame spike at the bottom (or a
- // momentary dip at lockout) can neither arm a rep nor complete one.
- let m=d;if(hist.length>=3){const a=hist.slice().sort((x,y)=>x-y),n=a.length;m=a[n>>1]}
- const atRest=m<=REST_D,armed=m>=START_D,deep=m>=DEPTH_D,back=m<=RET_D;
- if(atRest)st.restAt=now;
+ hist.push(clamp01(d));if(hist.length>SMOOTH_N)hist.shift();
+ let med=hist[0];
+ if(hist.length>=3){const a=hist.slice().sort((x,y)=>x-y);med=a[a.length>>1]}
+ st.depthEma=st.depthEma==null?med:st.depthEma+(med>st.depthEma?SMOOTH_UP:SMOOTH_DOWN)*(med-st.depthEma);
+ return clamp01(st.depthEma);
+}
+function trackRep(now,d,tips,C){
+ const m=clamp01(typeof d==='number'&&isFinite(d)?d:(st.depthEma||0));
+ st.depthSmooth=m;                                  // exposed for the gauge/HUD
+ const repActive=(st.phase==='BOTTOM')||(st.phase==='TOP'&&st.t0>0);
+ if(repActive&&m>st.maxD)st.maxD=m;
+ if(repActive&&tips.length&&m>.4)st.bad=true;       // judge form only inside an active rep
  switch(st.phase){
-  case 'REP_COMPLETE':st.phase='IDLE';break;                      // settle, then arm from the next lockout frame
-  case 'IDLE':
-   if(!cd&&armed&&now-st.restAt<=LOCKOUT_ARM_MS){                  // armed only from a recent lockout/start pose
-    st.phase='GOING_DOWN';st.t0=now;st.lockAt=st.restAt;st.maxD=m;st.bad=false;st.fs=0;st.fn=0;st.depthHit=deep;
+  case 'TOP':
+   if(!cd&&m>=DEPTH_T){                              // depth reached -> rep is at the bottom
+    if(!st.t0){st.t0=now;st.maxD=m}                  // (fall back if this frame skipped ARM_T)
+    st.phase='BOTTOM';st.depthAt=now;
+   }else if(m>=ARM_T){
+    if(!st.t0){st.t0=now;st.bad=false;st.fs=0;st.fn=0;st.maxD=m}   // movement begins
+    else if(m<PARTIAL_T&&now-st.t0>MIN_REP_MS*1.6){st.t0=0;st.maxD=0} // tiny wiggle, re-arm
+   }else{
+    // Back at (or never left) the ready/top pose: the previous rep is fully closed out.
+    if(st.t0&&m<NEAR_TOP_T){
+     // A partway descent (>= PARTIAL_T) that came back up short of depth: coach + reset to TOP
+     // so the very next rep can count normally instead of the machine staying armed forever.
+     if(st.maxD>=PARTIAL_T&&st.maxD<DEPTH_T){
+      sayCue(depthCue(ex),'tip','depth');
+      st.shallowAt=now;                            // drives the brief on-canvas "deeper" hint
+      hint('Go a little deeper — aim past '+Math.round(DEPTH_T*100)+'% next rep');
+     }
+     st.t0=0;st.bad=false;
+    }
    }
    break;
-  case 'GOING_DOWN':
-   if(m>st.maxD)st.maxD=m;
-   if(tips.length&&m>.4)st.bad=true;                              // judge form only inside the rep
-   if(deep){st.phase='AT_DEPTH';st.depthHit=true}
-   else if(atRest&&now-st.t0>MIN_REP_MS){                           // bounced straight back: not a rep
-    if(st.maxD>=SHALLOW_D&&!st.depthHit)sayCue(depthCue(ex),'tip','depth'); // went down, just short
-    st.phase='IDLE';st.restAt=now;st.bad=false;
-   }
-   break;
-  case 'AT_DEPTH':
-   if(m>st.maxD)st.maxD=m;
-   if(tips.length&&m>.4)st.bad=true;
-   if(back){st.phase='COMING_UP';st.depthAt=now}
-   break;
-  case 'COMING_UP':
-   if(atRest){
-    const dur=now-st.lockAt;                                      // pre-dip lockout -> post-rep lockout
-    if(dur>=MIN_REP_MS&&st.depthHit&&st.maxD>=DEPTH_D){           // minimum excursion + minimum duration
+  case 'BOTTOM':
+   if(m<=RET_T){                                     // clear return toward standing/extended
+    const dur=st.t0?now-st.t0:0;
+    if(dur>=MIN_REP_MS){
      st.reps++;if(!st.bad)st.clean++;
      st.times.push(dur/1000);st.forms.push(st.fn?st.fs/st.fn:form);
-     st.phase='REP_COMPLETE';st.restAt=now;
-     ui(true); // voice announcement fires on this exact completion frame, never earlier
-    }else{st.phase='IDLE';st.restAt=now}
-   }else if(deep&&now-st.depthAt<450){st.phase='AT_DEPTH'}       // quick re-dip keeps the rep alive
+     st.phase='TOP';st.t0=0;st.maxD=0;st.bad=false;
+     ui(true);                                       // announce on this exact completion frame
+    }else{st.phase='TOP';st.t0=0;st.maxD=0;st.bad=false} // too fast to be real: drop silently
+   }else if(m>st.maxD)st.maxD=m;
    break;
+  default:
+   st.phase='TOP';st.t0=0;st.maxD=0;                 // recover from any stale/legacy phase
  }
- // form tip only while genuinely mid-rep (movement in progress), never while resting
- if(!cd&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH')&&tips.length)sayCue(coachingCue(tips),'tip',tips[0]);
+ // form tip only while genuinely mid-rep (moving, or holding the bottom), never while resting
+ if(!cd&&(st.phase==='BOTTOM'||st.t0)&&tips.length)sayCue(coachingCue(tips),'tip',tips[0]);
 }
 function lost(){const now=performance.now();lostAt=lostAt||now;
  if(now-lostAt<GRACE){hint('Adjusting tracking — stay in frame…');return} // 1000ms grace window before entering lost-tracking state
@@ -762,7 +879,7 @@ function ui(rep){
   sayCue(repSpeech(),'rep','rep');   // silently dropped unless the workout is actively running
  }
 }
-function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'IDLE',t0:0,min:1,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],restAt:performance.now(),depthHit:false,depthAt:0,lockAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;frontBase=null;frontBaseN=0;frontDepthEma=null;frontPrev=null;orientRatio=null;orientShoulderRatio=null;sideK='';orientCand='';orientCandN=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
+function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'TOP',t0:0,shallowAt:0,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],depthEma:null,depthSmooth:0,depthAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;frontBase=null;frontBaseN=0;frontPrev=null;frontHoldAt=0;frontReady=false;depthNow=0;sideRest=null;sideHoldAt=0;sidePrevA=null;orientRatio=null;orientShoulderRatio=null;sideK='';orientCand='';orientCandN=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
@@ -800,7 +917,7 @@ async function tick(){if(!running)return;
   busy=false;
  }
  if(running)requestAnimationFrame(tick)}
-function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;frontBase=null;frontBaseN=0;frontDepthEma=null;frontPrev=null;orientRatio=null;orientShoulderRatio=null;sideK='';orientCand='';orientCandN=0;if(st){st.phase='IDLE';st.hist.length=0}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;frontBase=null;frontBaseN=0;frontPrev=null;frontHoldAt=0;frontReady=false;sideRest=null;sideHoldAt=0;sidePrevA=null;orientRatio=null;orientShoulderRatio=null;sideK='';orientCand='';orientCandN=0;if(st){st.phase='TOP';st.t0=0;st.hist.length=0;st.depthEma=null}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const getStream=async()=>{const base={width:{ideal:640},height:{ideal:480},aspectRatio:{ideal:4/3},frameRate:{ideal:24,max:30}};let err;
@@ -830,10 +947,10 @@ async function fromFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)
 $('file').onchange=fromFile;$('rec').onchange=fromFile;
 $('stop').onclick=()=>{halt();say('Stopped.','')};
 $('pause').onclick=()=>{if(!running&&!paused)return;stopSpeech();paused=!paused;
- if(paused){pauseAt=performance.now();running=false;cd=0;cdN=0;if(st){st.phase='IDLE';st.hist.length=0;st.restAt=pauseAt}
+ if(paused){pauseAt=performance.now();running=false;cd=0;cdN=0;if(st){st.phase='TOP';st.t0=0;st.hist.length=0;st.depthEma=null}
   $('pause').textContent='Resume';$('pause').setAttribute('aria-pressed','true');say('Workout paused. Tap Resume when you are ready.','')}
  else{const delta=performance.now()-pauseAt;if(st.start)st.start+=delta;if(st.t0)st.t0+=delta;if(cd)cd+=delta;
-  pauseAt=0;lastT=-1;poseAt=0;running=true;st.phase='IDLE';st.hist.length=0;st.restAt=performance.now();armCd();
+  pauseAt=0;lastT=-1;poseAt=0;running=true;st.phase='TOP';st.t0=0;st.hist.length=0;st.depthEma=null;armCd();
   $('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');say('Back to it.','ok');requestAnimationFrame(tick);lockScreen()}};
 $('reset').onclick=()=>{stopSpeech();lastCueAt.clear();reset(false);say('Workout reset.','');if(running)armCd()};
 const safe=f=>{try{f()}catch(e){showErr(e)}};
