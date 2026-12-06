@@ -68,7 +68,14 @@ p.hint{opacity:.75;font-size:14px}
 .voicebar .testvoice{background:#ffffff26}
 .voicebar .voice-status{font-size:12px;font-weight:800;color:#8df8ff;padding:5px 8px;border-radius:999px;background:#16b8c322;border:1px solid #16b8c366;white-space:nowrap}
 .stage{position:relative}
-.orient{position:absolute;top:8px;left:8px;z-index:3;padding:4px 10px;border-radius:999px;background:rgba(23,11,52,.78);border:1px solid #ffffff55;color:#ffe400;font-size:12px;font-weight:800;pointer-events:none}
+.orient{position:absolute;top:8px;left:8px;z-index:3;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:rgba(23,11,52,.82);border:1px solid #ffffff66;color:#ffe400;font-size:12px;font-weight:800;letter-spacing:.01em;pointer-events:none;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 2px 10px #0004}
+.orient::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--yl);box-shadow:0 0 8px #ffe400aa;flex:none}
+.orient[data-view="front"]::before{background:#43f5d0;box-shadow:0 0 8px #43f5d0aa}
+.orient[data-checking="true"]::before{background:var(--or);box-shadow:0 0 8px #ff8a1faa;animation:orientPulse 1s ease-in-out infinite}
+.orient[data-locked="true"]{border-color:#43f5d0aa;color:#e9fff9;background:rgba(8,46,47,.86)}
+.orient[data-locked="true"]::after{content:"REP LOCK";padding:2px 5px;border-radius:999px;background:#43f5d022;border:1px solid #43f5d055;color:#8df8ff;font-size:9px;line-height:1.2;letter-spacing:.06em}
+@keyframes orientPulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.orient[data-checking="true"]::before{animation:none}}
 @media(max-width:420px){.ctl>*{min-height:48px}.voicebar{gap:5px}.voicebar .voice-title{width:100%}.voicebar button,.voicebar select{flex:1}.voicebar .voice-status{flex-basis:100%;text-align:center}}
 .hero h1{font-size:44px;margin:6px 0}.hero p{margin:0 0 6px;opacity:.9;font-size:17px}
 .how{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;padding:0;list-style:none;margin:12px 0}
@@ -101,7 +108,7 @@ window.addEventListener('unhandledrejection',function(ev){if(ev.reason&&ev.reaso
 <div class="top"><button class="alt" id="homeb">← Home</button><h1>Form Coach</h1></div>
 <div class="voicebar" aria-label="Voice coach settings"><span class="voice-title">Voice Coach</span><button type="button" data-voice-toggle aria-pressed="true">Voice: On</button><select data-voice-gender aria-label="Voice gender"><option value="female">Female</option><option value="male">Male</option></select><button type="button" class="testvoice" data-voice-test>Test Voice</button><span class="voice-status" data-voice-status aria-live="polite">English • Female</span></div>
 <div class="pills" id="pills"></div>
-<div class="stage"><canvas id="cv" width="360" height="480"></canvas><div id="orient" class="orient" aria-live="polite">Auto: Side</div></div>
+<div class="stage"><canvas id="cv" width="360" height="480"></canvas><div id="orient" class="orient" data-view="side" data-locked="false" data-checking="false" aria-live="polite">Auto · Side</div></div>
 <video id="vid" playsinline muted></video>
 <div class="form" id="form"><div class="fh"><strong id="fl">Get in frame</strong><b id="fp">--</b></div><div class="meter"><i id="fm"></i></div><div id="tip">Pick an exercise and film yourself from the side or front.</div><div id="vhint" hidden></div></div>
 <div class="ctl">
@@ -151,8 +158,12 @@ const START_D=.30;          // depth fraction that arms the descent (meaningful 
 const RET_D=.55;            // hysteresis: depth fraction on the way back up
 const SHALLOW_D=.72;        // went most of the way down but short of depth -> coaching hint
 const DEPTH_D=.85;          // normalized depth (0=start, 1=full) a rep must reach to count
-const ORIENT_SIDE_RATIO=.30,ORIENT_FRONT_RATIO=.42; // shoulder/hip separation vs torso height: <=side, >=front
-const ORIENT_CONFIRM_MS=450,ORIENT_MIN_DWELL_MS=600,ORIENT_MIN_FRAMES=4; // anti-flicker hold (~0.5s) + dwell after a switch
+// Bilateral shoulder/hip breadth is normalized by torso length, so these ratios are
+// independent of camera distance and phone height. The lower Front cut deliberately accepts
+// a clean 3/4 view; the wider dead band keeps profile views from flickering into Front.
+const ORIENT_SIDE_RATIO=.25,ORIENT_FRONT_RATIO=.40,ORIENT_FRONT_3Q_RATIO=.34,ORIENT_FRONT_3Q_SHOULDER=.36;
+const ORIENT_CONFIRM_MS=500,ORIENT_MIN_DWELL_MS=650,ORIENT_MIN_FRAMES=5; // ~0.5 s confirmation + dwell after a switch
+const ORIENT_SMOOTH=.28,ORIENT_MIN_TORSO=.035;                          // EMA + reject tiny/unstable torso projections
 const CUE_GAP_MS=3500;      // >= 3.5 s between any two spoken cues
 const TIP_GAP_MS=2500;      // >= 2.5 s between spoken form tips
 const QUEUE_TTL_MS=2000;    // queued cues older than this are dropped instead of spoken late
@@ -181,7 +192,10 @@ if(!Array.isArray(sets))sets=[];
 // live frame-loop bookkeeping (kept allocation-free so the rAF loop stays cheap on mobile)
 let poseAt=0,uiM={},boxW=360,boxH=0,popT=0;
 // Automatic Side/Front orientation + Front-view start baseline (see onResults).
-let orient='side',orientCand='',orientCandAt=0,orientCandN=0,orientChangedAt=0,frontBase=null,sideK='';
+// orientRatio is a short EMA of scale-normalized bilateral breadth. A candidate must survive
+// both a time and frame hold, and cannot replace the active view until the rep state is idle.
+let orient='side',orientCand='',orientCandAt=0,orientCandN=0,orientChangedAt=0,orientRatio=null,orientShoulderRatio=null;
+let frontBase=null,frontBaseN=0,frontDepthEma=null,frontPrev=null,sideK='';
 
 // Speech is entirely browser-native. Voices often arrive asynchronously (especially on Android),
 // so refresh the matching voice both at boot and whenever the browser announces new voices.
@@ -327,10 +341,11 @@ function depthCue(kind){
 function coachingCue(tips){if(!tips||!tips.length)return'';const t=tips.join(' ').toLowerCase();
  if(/hinge|too bent/.test(t))return varyCue('hinge',['Hinge from your hips, keep a softer bend in your knees.','Push your hips back first, let your glutes take the load.','Lead with your hips, knees stay quieter.']);
  if(/chest|leaning too far/.test(t))return varyCue('chest',['Chest up, stay tall through your upper body.','Lift your chest a little, try not to fold forward.','Proud chest, drive smoothly through your heels.']);
- if(/hips level|sag|pike|body line/.test(t))return varyCue('core',['Strong core, stay aligned.','Keep your hips level, one solid line from head to heels.','Brace your abs so your hips stay steady.']);
- if(/shin/.test(t))return varyCue('shins',['Keep your shins near vertical, weight close to your legs.','Sit your hips back so your shins stay upright.','Keep the weight close, shins nice and steady.']);
+ if(/hips level|sag|pike|body line|body square|shoulders level/.test(t))return varyCue('core',['Strong core, stay aligned.','Keep your hips and shoulders level, one solid line.','Brace your abs and keep your upper body quiet.']);
+ if(/shin|bar path/.test(t))return varyCue('shins',['Keep the bar close and your shins near vertical.','Sit your hips back so your shins stay upright.','Keep the weight close, shins nice and steady.']);
+ if(/elbows closer|flaring/.test(t))return varyCue('elbow-tuck',['Tuck your elbows to about forty-five degrees.','Keep your elbows closer instead of flaring wide.','Brace your arms and control the lower.']);
  if(/elbow|arm/.test(t))return varyCue('arms',['Pin your elbow right to your side.','Keep your elbows tucked in, let your arms do the work.','Upper arm stays still, curl nice and smooth.']);
- if(/swing/.test(t))return varyCue('swing',['Easy on the swing, stand tall and control it.','Keep your torso quiet, nice strict tempo.','Slow it down a touch, no momentum.']);
+ if(/swing|sway|centered|twist/.test(t))return varyCue('swing',['Easy on the swing, stand tall and control it.','Keep your torso quiet and centered, nice strict tempo.','Slow it down a touch, no side-to-side momentum.']);
  if(/knees caving|knees out/.test(t))return varyCue('knees',['Push your knees out over your toes.','Knees out, track them over your feet.','Drive your knees gently outward as you descend.']);
  if(/ribs|lean back/.test(t))return varyCue('ribs',['Ribs down, brace your core as you press.','Stay stacked through your midsection, avoid leaning back.','Tight core, press straight overhead.']);
  if(/head|neck/.test(t))return varyCue('head',['Keep your head neutral, inline with your spine.','Relax your neck, keep an easy neutral gaze.','Long spine, keep your head lined up with your back.']);
@@ -350,6 +365,35 @@ document.querySelectorAll('[data-voice-test]').forEach(b=>b.addEventListener('cl
 const wrap=d=>{while(d>180)d-=360;while(d<-180)d+=360;return d};
 const ang=(a,b,c)=>{const d=Math.atan2((a.x-b.x)*(c.y-b.y)-(a.y-b.y)*(c.x-b.x),(a.x-b.x)*(c.x-b.x)+(a.y-b.y)*(c.y-b.y));return Math.abs(d*180/Math.PI)};
 const vert=(a,b)=>Math.atan2(b.x-a.x,-(b.y-a.y))*180/Math.PI;
+const clamp01=v=>Math.max(0,Math.min(1,v));
+// Scale-free orientation geometry. Distances are measured in the image plane (rather than
+// raw X only), which makes the estimate tolerant of camera roll and a slightly turned torso.
+// A 3/4 view naturally lands between the profile and frontal ratios instead of snapping.
+function orientationGeometry(L,S,k){
+ const vis=i=>L[i]&&(L[i].visibility!=null?L[i].visibility:0),ok=i=>vis(i)>=VIS;
+ const bothSh=ok(11)&&ok(12),bothHip=ok(23)&&ok(24);
+ if(!bothSh&&!bothHip)return null;
+ const better=(a,b)=>vis(a)>=vis(b)?L[a]:L[b];
+ const sh=bothSh?{x:(L[11].x+L[12].x)/2,y:(L[11].y+L[12].y)/2}:better(11,12);
+ const hp=bothHip?{x:(L[23].x+L[24].x)/2,y:(L[23].y+L[24].y)/2}:better(23,24);
+ const shI=bothSh?11:(vis(11)>=vis(12)?11:12),hpI=bothHip?23:(vis(23)>=vis(24)?23:24);
+ if(!sh||!hp||vis(shI)<VIS||vis(hpI)<VIS)return null;
+ const torso=Math.hypot(hp.x-sh.x,hp.y-sh.y);
+ if(torso<ORIENT_MIN_TORSO)return null;
+ const breadth=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)/torso;
+ const shoulderRatio=bothSh?breadth(L[11],L[12]):null;
+ const hipRatio=bothHip?breadth(L[23],L[24]):null;
+ let ratio;
+ if(shoulderRatio!=null&&hipRatio!=null)ratio=.68*shoulderRatio+.32*hipRatio;
+ else ratio=shoulderRatio!=null?shoulderRatio:hipRatio;
+ const quality=bothSh&&bothHip?(vis(11)+vis(12)+vis(23)+vis(24))/4:(shoulderRatio!=null?(vis(11)+vis(12))/2:(vis(23)+vis(24))/2);
+ return {torso,ratio,shoulderRatio,hipRatio,quality,bothSh,bothHip,sh,hp};
+}
+const orientationCandidate=(ratio,sh)=>ratio>=ORIENT_FRONT_RATIO||(sh!=null&&sh>=ORIENT_FRONT_3Q_SHOULDER&&ratio>=ORIENT_FRONT_3Q_RATIO)?'front':
+ ratio<=ORIENT_SIDE_RATIO&&(sh==null||sh<=.34)?'side':'';
+const repInProgress=phase=>phase==='GOING_DOWN'||phase==='AT_DEPTH'||phase==='COMING_UP';
+const frontTravel=(kind,dHip,dSh,dWr)=>kind==='squat'?dHip/.78:kind==='deadlift'?.62*(dHip/.55)+.38*(dSh/.78):
+ kind==='pushup'?.78*(dSh/.58)+.22*(dHip/.40):kind==='curl'?dWr/.72:kind==='press'?dWr/1.08:0;
 function line(a,b,c,w){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
 function dot(p,r){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill()}
 function txt(t,x,y,c,fs,w){ctx.font='700 '+fs+'px system-ui';if(w)ctx.lineWidth=w;const d=ctx.textAlign;ctx.textAlign='left';if(w)ctx.strokeText(t,x,y);ctx.fillStyle=c;ctx.fillText(t,x,y);ctx.textAlign=d;return ctx.measureText(t).width}
@@ -361,6 +405,9 @@ function setHint(t){t=t||'';if(uiM.vh===t)return;uiM.vh=t;const el=$('vhint');if
  if(t){el.textContent=t;el.hidden=false}else{el.textContent='';el.hidden=true}}
 const hint=setHint;
 function setLabel(v){if(uiM.fl===v)return;uiM.fl=v;const el=$('fl');if(el&&el.textContent!==v)el.textContent=v}
+function setOrientUI(view,locked,checking){const key=view+'|'+locked+'|'+checking;if(uiM.orient===key)return;uiM.orient=key;const el=$('orient');if(!el)return;
+ el.textContent='Auto · '+(view==='front'?'Front':'Side');el.dataset.view=view;el.dataset.locked=String(locked);el.dataset.checking=String(checking);
+ el.setAttribute('aria-label','Automatic '+(view==='front'?'front':'side')+' view'+(locked?', locked for the current rep':checking?', checking orientation':''))}
 function drawSkeleton(W,H,C,okJ,bad,checked){if(!sm)return;
  const lw=Math.max(3,W*.009),col=key=>bad.has(key)?'#ffbd3f':checked.has(key)?'#43f5d0':'#fff',
   badB=bad.has('body'),badTorso=bad.has('torso')||badB,badKnee=bad.has('knee')||badB,badBack=bad.has('back'),
@@ -373,6 +420,16 @@ function drawSkeleton(W,H,C,okJ,bad,checked){if(!sm)return;
  sm.p.forEach((p,i)=>{if(visJ(i)){ctx.save();if(!okJ(i))ctx.globalAlpha=.45;dot(p,lw*1.2);ctx.restore()}})}
 function drawRepHud(W){ctx.font='900 '+(W*.14)+'px system-ui';ctx.lineWidth=6;ctx.strokeStyle='#170b34';ctx.strokeText(st.reps,W*.04,W*.15);ctx.fillStyle='#ffe400';ctx.fillText(st.reps,W*.04,W*.15);
  ctx.font='800 '+(W*.045)+'px system-ui';ctx.lineWidth=4;ctx.strokeText('Form '+Math.round(form)+'%',W*.045,W*.215);ctx.fillStyle=shown.k.indexOf('warn')===0?'#ffbd3f':'#43f5d0';ctx.fillText('Form '+Math.round(form)+'%',W*.045,W*.215)}
+function drawFrontReadout(W,H,C,d,bad,checked){
+ const fs=Math.max(10,W*.029),pct=Math.round(clamp01(d)*100),rows=ex==='squat'?[['Depth',pct+'%','depth'],['Knees','','knee'],['Hips / torso','','torso']]:
+  ex==='deadlift'?[['Depth',pct+'%','depth'],['Knees','','knee'],['Hips / torso','','torso']]:
+  ex==='pushup'?[['Depth',pct+'%','depth'],['Body line','','body'],['Elbows','','elbow']]:
+  ex==='curl'?[['Depth',pct+'%','depth'],['Torso','','torso']]:[['Depth',pct+'%','depth'],['Ribs / torso','','back']];
+ const x=W*.04,y=H*.73,rowH=fs*1.38,panelW=Math.min(W*.58,Math.max(W*.40,fs*11.2));
+ ctx.fillStyle='rgba(23,11,52,.76)';ctx.fillRect(x-6,y-fs*1.25,panelW,rowH*rows.length+fs*.55);
+ rows.forEach((r,i)=>{const key=r[2],val=r[1]||(bad.has(key)?'Adjust':checked.has(key)?'Good':'—'),col=key==='depth'?'#43f5d0':bad.has(key)?'#ffbd3f':checked.has(key)?'#43f5d0':'#ffffffb8';
+  txt(r[0],x,y+i*rowH,'#ffffffc9',fs);ctx.save();ctx.font='700 '+fs+'px system-ui';ctx.textAlign='right';ctx.fillStyle=col;ctx.fillText(val,x+panelW-fs*.35,y+i*rowH);ctx.restore()});
+}
 
 // Canvas sizing is cached: the stage width is only re-measured on resize/orientation change,
 // and the backing pixels only change when the aspect ratio or the CSS box really changes.
@@ -416,6 +473,7 @@ function onResults(r){
  }
  sm.p=sm.p.map((q,i)=>P[i].v?{x:q.x+.5*(P[i].x-q.x),y:q.y+.5*(P[i].y-q.y)}:q);
  const now=performance.now();
+ let trackingHint='';
  if(miss.length){
   missAt=missAt||now;
   if(now-missAt>=GRACE){
@@ -427,10 +485,10 @@ function onResults(r){
    shown={k:'vis'};say('Tracking paused — adjust angle so '+miss.map(i=>NM[i]).join(', ')+' stay in view.','');
    setLabel('Tracking paused');setText('fp','--');setMeter('0%');return
   }
-  hint('Brief dip on '+miss.map(i=>NM[i]).join(', ')+' — keeping set active…')
+  trackingHint='Brief dip on '+miss.map(i=>NM[i]).join(', ')+' — keeping set active…';
  }else{
   missAt=0;
-  hint(optMiss.length?'Tip: keep '+optMiss.map(i=>NM[i]).join(', ')+' in view for extra form checks.':'')
+  trackingHint=optMiss.length?'Tip: keep '+optMiss.map(i=>NM[i]).join(', ')+' in view for extra form checks.':'';
  }
  const pts=sm.p,s=pts[1],e=pts[0],el=pts[2],wr=pts[3],h=pts[4],kn=pts[5],an=pts[6];
  const noseV=lv(L[0])>=VIS,fdirX=okJ(0)?pts[0].x:(pts[1].x+pts[4].x)/2;
@@ -440,86 +498,121 @@ function onResults(r){
   head:Math.abs(wrap(vert(s,e)-vert(h,s))),body:ang(s,h,an),arm:180-Math.abs(vert(s,el)),back:-lean};
  const M={};for(const n in M0)M[n]=sa[n]=sa[n]==null?M0[n]:sa[n]+.45*(M0[n]-sa[n]);
  // ---- automatic Side vs Front orientation ----
- // Front: shoulders/hips are wide apart across the image. Side: that separation compresses
- // (left/right landmarks stack up in profile) while torso length stays similar. The ratio is
- // shoulder/hip separation divided by torso height (shoulder-midpoint to hip-midpoint,
- // falling back to the tracked side's shoulder->hip segment when a far-side landmark is
- // occluded in profile). Hysteresis bands plus a ~450ms multi-frame hold and a 600ms dwell
- // after any switch mean natural sway can never toggle Side<->Front mid-rep.
- let torsoNow=0;
- const oV=i=>lv(L[i])>=VIS;
- const bothSh=oV(11)&&oV(12),bothHip=oV(23)&&oV(24);
- if(bothSh||bothHip){
-  if(bothSh&&bothHip)torsoNow=Math.hypot((L[11].x+L[12].x-L[23].x-L[24].x)/2,(L[11].y+L[12].y-L[23].y-L[24].y)/2);
-  else torsoNow=Math.hypot(L[S[k][1]].x-L[S[k][4]].x,L[S[k][1]].y-L[S[k][4]].y);
-  if(torsoNow>=.04){
-   const ratios=[];
-   if(bothSh)ratios.push(Math.abs(L[11].x-L[12].x)/torsoNow);
-   if(bothHip)ratios.push(Math.abs(L[23].x-L[24].x)/torsoNow);
-   const ratio=ratios.reduce((a,b)=>a+b,0)/ratios.length;
-   const cand=ratio>=ORIENT_FRONT_RATIO?'front':ratio<=ORIENT_SIDE_RATIO?'side':'';
-   if(!cand||cand===orient){orientCand='';orientCandN=0}
-   else{
-    if(cand!==orientCand){orientCand=cand;orientCandAt=now;orientCandN=1}else orientCandN++;
-    if(orientCandN>=ORIENT_MIN_FRAMES&&now-orientCandAt>=ORIENT_CONFIRM_MS&&now-orientChangedAt>=ORIENT_MIN_DWELL_MS){
-     orient=cand;orientChangedAt=now;orientCand='';orientCandN=0;frontBase=null;sa={};
-     // Depth now comes from a different signal: abandon any partial rep instead of counting across views.
-     if(st&&(st.phase==='GOING_DOWN'||st.phase==='AT_DEPTH'||st.phase==='COMING_UP')){st.phase='IDLE';st.maxD=0;st.depthHit=false;st.hist.length=0;st.restAt=now}
-    }
+ // Bilateral breadth / torso length is scale-free. The shoulder sample carries more weight
+ // because it is usually less occluded; hip breadth stabilises the estimate for squats and
+ // deadlifts. EMA smoothing plus separate Front/Side cuts provide a real 3/4 dead band.
+ const oV=i=>lv(L[i])>=VIS,og=orientationGeometry(L,S,k);
+ let torsoNow=og?og.torso:0;
+ const bothSh=og?og.bothSh:oV(11)&&oV(12),bothHip=og?og.bothHip:oV(23)&&oV(24);
+ if(og){
+  orientRatio=orientRatio==null?og.ratio:orientRatio+ORIENT_SMOOTH*(og.ratio-orientRatio);
+  orientShoulderRatio=og.shoulderRatio==null?null:(orientShoulderRatio==null?og.shoulderRatio:orientShoulderRatio+ORIENT_SMOOTH*(og.shoulderRatio-orientShoulderRatio));
+  const cand=orientationCandidate(orientRatio,orientShoulderRatio);
+  const repActive=st&&repInProgress(st.phase);
+  if(!cand||cand===orient){orientCand='';orientCandN=0}
+  else{
+   if(cand!==orientCand){orientCand=cand;orientCandAt=now;orientCandN=1}else orientCandN++;
+   // Never change the depth/form signal underneath a rep. The candidate keeps ageing and is
+   // applied on the first idle frame after lockout, so a turn of the phone cannot reset it.
+   if(!repActive&&orientCandN>=ORIENT_MIN_FRAMES&&now-orientCandAt>=ORIENT_CONFIRM_MS&&now-orientChangedAt>=ORIENT_MIN_DWELL_MS){
+    orient=cand;orientChangedAt=now;orientCand='';orientCandN=0;frontBase=null;frontBaseN=0;frontDepthEma=null;frontPrev=null;sa={};
    }
   }
+ }else{orientCand='';orientCandN=0}
+ const repActive=st&&repInProgress(st.phase);
+ setOrientUI(orient,repActive,Boolean(orientCand&&orientCand!==orient));
+ if(orientCand&&orientCand!==orient&&now-orientCandAt>=180){
+  const oh='Hold steady — checking '+(orientCand==='front'?'front':'side')+' view…';
+  trackingHint=trackingHint?trackingHint+' · '+oh:oh;
  }
- setText('orient','Auto: '+(orient==='front'?'Front':'Side'));
+ hint(trackingHint);
  // ---- Front-view depth: normalized vertical travel from the start/lockout baseline ----
  // Squats/deadlifts/push-ups drop the hips/shoulders toward the floor; curls/presses raise
  // the wrists. Travel is measured in torso-length units from a baseline captured at the
- // start pose (refreshed only near the start, frozen mid-rep so it never chases the rep
- // down), so foreshortened side-plane joint angles in Front view never have to reach the
- // side-view depth angles for a rep to count. Targets are full-rep travel in torso units.
+ // start pose. The baseline and its scale only adapt near lockout, then freeze for the whole
+ // rep; a short EMA removes landmark noise without lagging a normal controlled tempo.
  let frontDepth=null;
- if(orient==='front'&&torsoNow>=.04){
+ if(orient==='front'&&torsoNow>=ORIENT_MIN_TORSO){
   const hipY=bothHip?(L[23].y+L[24].y)/2:(oV(S[k][4])?L[S[k][4]].y:null);
   const shY=bothSh?(L[11].y+L[12].y)/2:(oV(S[k][1])?L[S[k][1]].y:null);
-  const wrY=oV(15)&&oV(16)?(L[15].y+L[16].y)/2:(oV(S[k][3])?L[S[k][3]].y:hipY);
+  const hipX=bothHip?(L[23].x+L[24].x)/2:(oV(S[k][4])?L[S[k][4]].x:null);
+  const shX=bothSh?(L[11].x+L[12].x)/2:(oV(S[k][1])?L[S[k][1]].x:null);
+  const wrY=oV(15)&&oV(16)?(L[15].y+L[16].y)/2:(oV(S[k][3])?L[S[k][3]].y:shY);
   if(hipY!=null&&shY!=null){
-   if(!frontBase)frontBase={hipY,shY,wrY,scale:torsoNow};
+   const sample={hipY,shY,wrY:wrY==null?shY:wrY,hipX:hipX==null?shX:hipX,shX:shX==null?hipX:shX,scale:torsoNow,
+    shoulderWidth:bothSh?Math.abs(L[11].x-L[12].x):0,hipWidth:bothHip?Math.abs(L[23].x-L[24].x):0};
+   const atStart=cd||!st||st.phase==='IDLE'||st.phase==='REP_COMPLETE';
+   const stable=frontPrev&&Math.abs(sample.hipY-frontPrev.hipY)<=torsoNow*.006&&Math.abs(sample.shY-frontPrev.shY)<=torsoNow*.006&&
+    Math.abs(sample.wrY-frontPrev.wrY)<=torsoNow*.006&&Math.abs(sample.shX-frontPrev.shX)<=torsoNow*.006;
+   frontPrev=sample;
+   if(!frontBase){frontBase=sample;frontBaseN=0;frontDepthEma=null}
+   else{
+    // Adapt only after several motionless, near-lockout samples. Updating from the first
+    // descending frame would let the baseline chase the rep and erase genuine depth.
+    if(atStart&&stable&&(frontDepthEma==null||frontDepthEma<=.04))frontBaseN++;else frontBaseN=0;
+    if(frontBaseN>=4){
+     const rate=cd?.22:.10;
+     frontBase={hipY:frontBase.hipY+rate*(hipY-frontBase.hipY),shY:frontBase.shY+rate*(shY-frontBase.shY),
+      wrY:frontBase.wrY+rate*(sample.wrY-frontBase.wrY),hipX:frontBase.hipX+rate*(sample.hipX-frontBase.hipX),
+      shX:frontBase.shX+rate*(sample.shX-frontBase.shX),scale:frontBase.scale+rate*(torsoNow-frontBase.scale),
+      shoulderWidth:frontBase.shoulderWidth+rate*(sample.shoulderWidth-frontBase.shoulderWidth),hipWidth:frontBase.hipWidth+rate*(sample.hipWidth-frontBase.hipWidth)};
+    }
+   }
    const fb=frontBase,sc0=fb.scale||torsoNow;
    const dHip=(hipY-fb.hipY)/sc0,dSh=(shY-fb.shY)/sc0,dWr=(fb.wrY-wrY)/sc0;
-   let fp=0;
-   if(ex==='squat')fp=dHip/.72;
-   else if(ex==='deadlift')fp=.5*(dHip/.50)+.5*(dSh/.85);
-   else if(ex==='pushup')fp=.5*(dSh/.55)+.5*(dHip/.45);
-   else if(ex==='curl')fp=dWr/.70;
-   else if(ex==='press')fp=dWr/1.05;
-   frontDepth=Math.max(-.5,Math.min(1.5,fp));
-   if(frontDepth<=REST_D&&(cd||!st||st.phase==='IDLE'||st.phase==='REP_COMPLETE')){
-    const rate=cd?.25:.12;
-    frontBase={hipY:fb.hipY+rate*(hipY-fb.hipY),shY:fb.shY+rate*(shY-fb.shY),wrY:fb.wrY+rate*(wrY-fb.wrY),scale:fb.scale+rate*(torsoNow-fb.scale)};
-   }
+   const raw=Math.max(-.5,Math.min(1.5,frontTravel(ex,dHip,dSh,dWr)));
+   frontDepthEma=frontDepthEma==null?raw:frontDepthEma+.42*(raw-frontDepthEma);
+   frontDepth=Math.max(-.5,Math.min(1.5,frontDepthEma));
   }
  }
  // form checks are only judged while the key joints for that check are actually tracked
  const checkOn=(jts)=>!jts||jts.every(okJ),badT=new Set(),checked=[],tips=[];
  let sc=0,chkN=0;
  if(orient==='front'&&frontDepth!=null){
-  // Front form: only front-visible mechanics (level hips/shoulders, knees tracking over the
-  // feet, torso sway/lean), judged once the rep is actually under way. Sagittal side-plane
-  // angles are foreshortened in this view, so they are never allowed to fail a front rep.
+  // Front form uses only mechanics that are actually visible head-on. Sagittal angles are
+  // foreshortened here, so symmetry, knee tracking, torso sway and body squareness replace
+  // the Side Mode angle checks instead of being allowed to fail a good front-view rep.
   if(frontDepth>.25){
-   const fsc=torsoNow>=.04?torsoNow:(frontBase?frontBase.scale:0);
+   const fsc=torsoNow>=ORIENT_MIN_TORSO?torsoNow:(frontBase?frontBase.scale:0);
    const addF=(key,bad,tip)=>{chkN++;sc+=bad?0:1;if(bad){badT.add(key);tips.push(tip)}checked.push(key)};
+   const fb=frontBase||{};
+   const shMidX=bothSh?(L[11].x+L[12].x)/2:(oV(S[k][1])?L[S[k][1]].x:null);
+   const hipMidX=bothHip?(L[23].x+L[24].x)/2:(oV(S[k][4])?L[S[k][4]].x:null);
+   const shWidth=bothSh?Math.abs(L[11].x-L[12].x):0;
+   const sway=shMidX!=null&&fb.shX!=null?Math.abs(shMidX-fb.shX)/Math.max(fb.shoulderWidth||0,fsc*.30,.04):0;
+   const knees=()=>{
+    if(!oV(25)||!oV(26)||!oV(27)||!oV(28))return;
+    const ks=Math.abs(L[25].x-L[26].x),as=Math.abs(L[27].x-L[28].x),shift=Math.abs((L[25].x+L[26].x-L[27].x-L[28].x)/2);
+    addF('knee',as>.02&&(ks<as*.66||shift>as*.34),'Knees caving in — push your knees out over your toes');
+   };
    if(fsc>0){
     if(ex==='squat'){
-     if(oV(25)&&oV(26)&&oV(27)&&oV(28)){const ks=Math.abs(L[25].x-L[26].x),as=Math.abs(L[27].x-L[28].x);addF('knee',as>.03&&ks<as*.62,'Knees caving in — push your knees out over your toes')}
-     if(bothHip)addF('torso',Math.abs(L[23].y-L[24].y)>fsc*.16,'Keep your hips level, both sides even');
+     knees();
+     if(bothHip)addF('torso',Math.abs(L[23].y-L[24].y)>fsc*.14,'Keep your hips level, both sides even');
+     if(bothSh)addF('torso',Math.abs(L[11].y-L[12].y)>fsc*.14,'Keep your shoulders level and torso quiet');
+     addF('torso',sway>.48,'Stay centered — no side-to-side torso sway');
     }else if(ex==='deadlift'){
-     if(bothHip)addF('torso',Math.abs(L[23].y-L[24].y)>fsc*.16,'Keep your hips level, both sides even');
+     knees();
+     if(bothHip)addF('torso',Math.abs(L[23].y-L[24].y)>fsc*.14,'Keep your hips level, both sides even');
+     if(bothSh)addF('torso',Math.abs(L[11].y-L[12].y)>fsc*.14,'Keep your shoulders level as you hinge');
+     addF('torso',sway>.48,'Stay centered — keep the bar path close and steady');
     }else if(ex==='pushup'){
-     if(bothSh)addF('body',Math.abs(L[11].y-L[12].y)>fsc*.16,'Hips and shoulders level — keep your body square');
+     if(bothSh&&bothHip){
+      const square=Math.abs(shMidX-hipMidX)/Math.max(shWidth,fsc*.28,.04);
+      addF('body',square>.55,'Keep your body square — shoulders and hips aligned');
+      addF('body',Math.abs(L[11].y-L[12].y)>fsc*.14,'Keep your shoulders level, no twisting');
+      addF('body',Math.abs(L[23].y-L[24].y)>fsc*.16,'Keep your hips level, no sag or pike');
+     }
+     if(oV(11)&&oV(12)&&oV(13)&&oV(14)&&oV(15)&&oV(16)&&shWidth>.025){
+      const flare=Math.max(Math.abs(L[13].x-L[11].x),Math.abs(L[14].x-L[12].x));
+      addF('elbow',flare>shWidth*.82,'Tuck your elbows closer — avoid flaring them wide');
+     }
     }else if(ex==='curl'){
-     addF('torso',Math.abs(L[S[k][1]].x-L[S[k][4]].x)>fsc*.16,'No swinging, stand tall');
+     if(bothSh)addF('torso',Math.abs(L[11].y-L[12].y)>fsc*.14,'Keep your shoulders level, no swinging');
+     addF('torso',sway>.42,'No swinging, stand tall and centered');
     }else if(ex==='press'){
-     addF('back',Math.abs(L[S[k][1]].x-L[S[k][4]].x)>fsc*.14,'Ribs down, do not lean back');
+     if(bothSh)addF('back',Math.abs(L[11].y-L[12].y)>fsc*.14,'Keep your shoulders level as you press');
+     addF('back',sway>.40,'Ribs down, do not lean or twist back');
     }
    }
   }
@@ -531,11 +624,15 @@ function onResults(r){
  if(bodyBad){badT.add('torso');badT.add('knee')}if(backBad)badT.add('torso');
  const fs=Math.max(12,W*.034),checkedSet=new Set(checked);
  drawSkeleton(W,H,C,okJ,badT,checkedSet);
- const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s},
-  labJ={head:[0,1,4],torso:[1,4],hip:[1,4,5],knee:[4,5,6],shin:[5,6],elbow:[1,2,3],body:[1,4,6],arm:[1,2]},
-  visJ=i=>okJ(i)||C.req.includes(i),colOf=k=>badT.has(k)?'#ffbd3f':checkedSet.has(k)?'#43f5d0':'#fff';
- C.lab.forEach((key,i)=>{const j=labJ[key];if(j&&!j.every(visJ))return;const pos=at[key];
-  txt(TXT[key].replace('{}',Math.round(M[key])),Math.max(4,Math.min(W*.45,pos.x-W*.25)),pos.y+(i%2?fs:-fs*.4),colOf(key),fs)});
+ if(frontDepth!=null){
+  drawFrontReadout(W,H,C,frontDepth,badT,checkedSet);
+ }else{
+  const at={head:e,torso:s,hip:h,knee:kn,shin:an,elbow:el,body:h,arm:s},
+   labJ={head:[0,1,4],torso:[1,4],hip:[1,4,5],knee:[4,5,6],shin:[5,6],elbow:[1,2,3],body:[1,4,6],arm:[1,2]},
+   visJ=i=>okJ(i)||C.req.includes(i),colOf=k=>badT.has(k)?'#ffbd3f':checkedSet.has(k)?'#43f5d0':'#fff';
+  C.lab.forEach((key,i)=>{const j=labJ[key];if(j&&!j.every(visJ))return;const pos=at[key];
+   txt(TXT[key].replace('{}',Math.round(M[key])),Math.max(4,Math.min(W*.45,pos.x-W*.25)),pos.y+(i%2?fs:-fs*.4),colOf(key),fs)});
+ }
  // range bar (drawn with the same primitives, no per-frame font strings beyond the two labels)
  const mv=C.inv?180-M[C.m]:M[C.m];
  // Normalized rep depth (0=start/lockout, 1=full depth): side-plane joint-angle fraction in
@@ -544,9 +641,11 @@ function onResults(r){
  const pp=frontDepth!=null?Math.max(0,Math.min(1,frontDepth)):pOf(M[C.m],C),bx=W-W*.07,by=H*.2,bh=H*.45;
  ctx.fillStyle='rgba(23,11,52,.75)';ctx.fillRect(bx,by,W*.035,bh);
  ctx.fillStyle=badT.size?'#ffbd3f':'#43f5d0';ctx.fillRect(bx,by+bh*(1-pp),W*.035,bh*pp);
- ctx.font=(fs*.8)+'px system-ui';ctx.fillStyle='#fff';ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs);
+ ctx.font=(fs*.8)+'px system-ui';ctx.fillStyle='#fff';
+ if(frontDepth!=null){ctx.fillText('0%',bx-4,by-6);ctx.fillText('100%',bx-fs*1.2,by+bh+fs)}
+ else{ctx.fillText('180°',bx-4,by-6);ctx.fillText(C.lo+'°',bx,by+bh+fs)}
  const gaugeY=by+bh*(1-pp);ctx.fillRect(bx-W*.012,gaugeY-2,W*.06,4);
- txt(Math.round(M[C.m])+'°',bx-W*.13,Math.max(fs,gaugeY-fs*.35),'#fff',fs*.85);
+ txt(frontDepth!=null?Math.round(pp*100)+'%':Math.round(M[C.m])+'°',bx-W*.13,Math.max(fs,gaugeY-fs*.35),'#fff',fs*.85);
  // big rep counter
  drawRepHud(W);
  drawOv(W,H);
@@ -663,7 +762,7 @@ function ui(rep){
   sayCue(repSpeech(),'rep','rep');   // silently dropped unless the workout is actively running
  }
 }
-function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'IDLE',t0:0,min:1,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],restAt:performance.now(),depthHit:false,depthAt:0,lockAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;frontBase=null;sideK='';orientCand='';orientCandN=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
+function reset(cancelSpeech=true){if(cancelSpeech){stopSpeech();lastCueAt.clear()}cd=0;cdN=0;pauseAt=0;st={phase:'IDLE',t0:0,min:1,bad:false,reps:0,clean:0,times:[],start:0,forms:[],fs:0,fn:0,hist:[],restAt:performance.now(),depthHit:false,depthAt:0,lockAt:0,maxD:0};sm=null;sa={};form=100;fdir=1;lostAt=0;missAt=0;frontBase=null;frontBaseN=0;frontDepthEma=null;frontPrev=null;orientRatio=null;orientShoulderRatio=null;sideK='';orientCand='';orientCandN=0;shown={k:''};hint('');ui();setMeter('0%');setText('fp','--');setText('clock','0:00')}
 function renderSets(){const h=sets.map(s=>'<li>'+s.ex+': '+s.reps+' reps ('+s.clean+' clean) at '+s.kg+' kg, '+s.avg+' s/rep'+(s.fm?', form '+s.fm+'%':'')+', volume '+(s.reps*s.kg)+' kg</li>').reverse().join('');
  $('sets').innerHTML=h;$('hsets').innerHTML=h||'<li>No sets saved yet.</li>'}
 $('save').onclick=()=>{if(!st.reps){say('Complete a rep before saving a set.','');return}
@@ -701,7 +800,7 @@ async function tick(){if(!running)return;
   busy=false;
  }
  if(running)requestAnimationFrame(tick)}
-function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;frontBase=null;sideK='';orientCand='';orientCandN=0;if(st){st.phase='IDLE';st.hist.length=0}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+function halt(){running=false;paused=false;pauseAt=0;camTok++;cd=0;lostAt=0;missAt=0;frontBase=null;frontBaseN=0;frontDepthEma=null;frontPrev=null;orientRatio=null;orientShoulderRatio=null;sideK='';orientCand='';orientCandN=0;if(st){st.phase='IDLE';st.hist.length=0}hint('');stopSpeech();unlockScreen();$('pause').textContent='Pause';$('pause').setAttribute('aria-pressed','false');if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
  vid.pause();vid.srcObject=null;if(objUrl){URL.revokeObjectURL(objUrl);objUrl=null;vid.removeAttribute('src');vid.load()}}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const getStream=async()=>{const base={width:{ideal:640},height:{ideal:480},aspectRatio:{ideal:4/3},frameRate:{ideal:24,max:30}};let err;
